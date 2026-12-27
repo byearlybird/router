@@ -6,7 +6,7 @@ A router for React where the app is a tree of pages, guards and layouts, and lin
 import { createRouter, guard, layout, page } from "@byearlybird/router";
 
 export const router = createRouter({
-  context: $session,
+  context: { get: () => account.session, subscribe: account.subscribe },
   notFound: NotFound,
   error: ErrorPage,
   routes: [

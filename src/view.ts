@@ -6,6 +6,13 @@ import type { GuardNode, LayoutNode, PageNode } from "./tree";
 
 const MAX_REDIRECTS = 10;
 
+/** A value that says when it may have changed. Any state library can provide one. */
+export type Store<Value> = {
+  get: () => Value;
+  /** Returns a function that stops listening. */
+  subscribe: (listener: () => void) => () => void;
+};
+
 /** A page with everything around it, outermost first. */
 export type Route = {
   guards: GuardNode[];
@@ -41,7 +48,7 @@ type Load = {
 /** Works out what to show from the URL and the context, for as long as something listens. */
 export function createView(
   $url: UrlRouter<Record<string, string>>,
-  $context: ReadableAtom<unknown>,
+  context: Store<unknown>,
   routes: ReadonlyMap<string, Route>,
 ): { $view: ReadableAtom<View>; refresh: () => Promise<void> } {
   const $view = atom<View>({ kind: "pending" });
@@ -83,7 +90,7 @@ export function createView(
     const params = withoutMissing(url.params);
 
     try {
-      const decision = firstDecision(guards, $context.get());
+      const decision = firstDecision(guards, context.get());
       if (decision) {
         keepLoads([]);
         $view.set({ kind: "pending" });
@@ -200,9 +207,16 @@ export function createView(
   }
 
   onMount($view, () => {
+    let checkedContext = context.get();
     const stopListening = [
       $url.listen(() => void update()),
-      $context.listen(updateFromScratch),
+      context.subscribe(() => {
+        // The store may hold more than the context, and tell of changes to the rest.
+        const newContext = context.get();
+        if (Object.is(newContext, checkedContext)) return;
+        checkedContext = newContext;
+        updateFromScratch();
+      }),
     ];
     void update();
     return () => {

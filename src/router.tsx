@@ -3,10 +3,9 @@ import {
   createRouter as createUrlRouter,
   getPagePath,
 } from "@nanostores/router";
-import { atom, type ReadableAtom } from "nanostores";
 import type { ComponentType, ReactNode } from "react";
 import type { PageNode, PagesIn, PathParams, TreeNode } from "./tree";
-import { createView, type Route, type View } from "./view";
+import { createView, type Route, type Store, type View } from "./view";
 
 type LinkParams<Path extends string> = {
   [Name in keyof PathParams<Path>]: PathParams<Path>[Name] | number;
@@ -45,7 +44,8 @@ export type Router<Pages extends PageNode> = {
    * page stays as it was and this rejects, so that the page can say so.
    */
   refresh: () => Promise<void>;
-  $view: ReadableAtom<View>;
+  /** What `Routes` shows. */
+  $view: Store<View>;
 };
 
 /** When several pages match a URL, the first wins: put `/users/new` before `/users/:id`. */
@@ -53,8 +53,11 @@ export function createRouter<
   const Nodes extends readonly TreeNode<NoInfer<Context>>[],
   Context = undefined,
 >(options: {
-  /** Passed to every guard. When it changes, everything is checked, loaded and rendered again. */
-  context?: ReadableAtom<Context>;
+  /**
+   * Passed to every guard. When `get` returns something new, everything is checked, loaded and
+   * rendered again, so return the same object until it changes.
+   */
+  context?: Store<Context>;
   routes: Nodes;
   notFound: ComponentType;
   /** Replaces the whole page, layouts included, when anything throws as it opens. */
@@ -69,7 +72,7 @@ export function createRouter<
   const $url = createUrlRouter(paths);
   const { $view, refresh } = createView(
     $url,
-    options.context ?? atom(undefined),
+    options.context ?? { get: () => undefined, subscribe: () => () => {} },
     routes,
   );
 
@@ -106,7 +109,10 @@ export function createRouter<
     replace: (path: string, params?: object, search?: object) =>
       $url.open(href(path, params, search), true),
     refresh,
-    $view,
+    $view: {
+      get: () => $view.get(),
+      subscribe: (listener: () => void) => $view.listen(() => listener()),
+    },
   } as Router<PagesIn<Nodes[number]>>;
 }
 

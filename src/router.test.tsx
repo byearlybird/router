@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { atom } from "nanostores";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRouter, guard, layout, page, pending, redirect } from "./index";
@@ -22,12 +21,28 @@ function requireSession({ context }: { context: Session }) {
 /** Lets loaders and guards that have what they need finish. */
 const settle = () => Bun.sleep(0);
 
+/** Tells its listeners about every `set`, even to the same value. */
+function createStore<Value>(value: Value) {
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set: (next: Value) => {
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
 function start(router: {
-  $view: { listen: (listener: () => void) => () => void };
+  $view: { subscribe: (listener: () => void) => () => void };
   Routes: ComponentType;
 }) {
   return {
-    stop: router.$view.listen(() => {}),
+    stop: router.$view.subscribe(() => {}),
     html: () => renderToStaticMarkup(<router.Routes />),
   };
 }
@@ -36,11 +51,11 @@ function createUsersApp() {
   const calls: string[] = [];
   const signals: Record<string, AbortSignal> = {};
   const slow = Promise.withResolvers<void>();
-  const $session = atom<Session>("signed-in");
+  const session = createStore<Session>("signed-in");
 
   const router = createRouter({
     ...fallbacks,
-    context: $session,
+    context: session,
     routes: [
       page("/sign-in", () => <p>sign in</p>),
       guard(requireSession, [
@@ -85,7 +100,7 @@ function createUsersApp() {
     ],
   });
 
-  return { router, $session, calls, signals, slow, ...start(router) };
+  return { router, session, calls, signals, slow, ...start(router) };
 }
 
 const USER = "/users/:id";
@@ -117,7 +132,7 @@ test("wraps a page in its layouts, with their data and the page's params", async
 });
 
 test("renders a page again only when its params or search change, and loads its layout once", async () => {
-  const { router, calls, $session, stop } = createUsersApp();
+  const { router, calls, session, stop } = createUsersApp();
   const push = async (id: string, tab?: "info" | "logs") => {
     router.push(USER, { id }, { tab });
     await settle();
@@ -130,9 +145,9 @@ test("renders a page again only when its params or search change, and loads its 
   await router.refresh();
   expect(calls.splice(0)).toEqual(["list", "b logs"]);
 
-  $session.set("signed-out");
+  session.set("signed-out");
   await settle();
-  $session.set("signed-in");
+  session.set("signed-in");
   expect(calls).toEqual([]);
   stop();
 });
@@ -156,16 +171,28 @@ test("keeps the page up while the next loads, and drops what it no longer needs"
 });
 
 test("checks guards before anything loads", async () => {
-  const { router, html, $session, calls, stop } = createUsersApp();
-  $session.set("loading");
+  const { router, html, session, calls, stop } = createUsersApp();
+  session.set("loading");
   router.push(USER, { id: "a" });
   await settle();
   expect(html()).toBe("<p>pending</p>");
 
-  $session.set("signed-out");
+  session.set("signed-out");
   expect(html()).toBe("<p>pending</p>");
   await settle();
   expect(html()).toBe("<p>sign in</p>");
+  expect(calls).toEqual([]);
+  stop();
+});
+
+test("loads nothing again when the store changes but the context doesn't", async () => {
+  const { router, session, calls, stop } = createUsersApp();
+  router.push(USER, { id: "a" });
+  await settle();
+  expect(calls.splice(0)).toEqual(["list", "a info"]);
+
+  session.set("signed-in");
+  await settle();
   expect(calls).toEqual([]);
   stop();
 });
@@ -231,10 +258,10 @@ test("keeps the page up when refreshing it fails", async () => {
 
 test("shows an error when a guard throws or redirects forever", async () => {
   type Mode = "throw" | "self" | "loop";
-  const $mode = atom<Mode>("throw");
+  const mode = createStore<Mode>("throw");
   const router = createRouter({
     ...fallbacks,
-    context: $mode,
+    context: mode,
     routes: [
       guard(
         ({ context }: { context: Mode }) => {
@@ -248,8 +275,8 @@ test("shows an error when a guard throws or redirects forever", async () => {
   });
   const { html, stop } = start(router);
   expect(html()).toContain("boom");
-  for (const mode of ["self", "loop"] as const) {
-    $mode.set(mode);
+  for (const next of ["self", "loop"] as const) {
+    mode.set(next);
     await settle();
     expect(html()).toContain("Guards keep redirecting");
   }
@@ -314,10 +341,18 @@ function _typeErrors({ router }: ReturnType<typeof createUsersApp>) {
   );
   createRouter({
     ...fallbacks,
-    context: atom(1),
+    context: createStore(1),
     // @ts-expect-error The guard checks a session, not a number.
     routes: [guard(requireSession, [page("/", () => null)])],
   });
+  createRouter({
+    ...fallbacks,
+    // @ts-expect-error The router couldn't tell when it changes.
+    context: { get: () => 1 },
+    routes: [],
+  });
+  // @ts-expect-error Only the router sets what it shows.
+  router.$view.set({ kind: "pending" });
   createRouter({
     ...fallbacks,
     // @ts-expect-error There's no context for the guard to check.
