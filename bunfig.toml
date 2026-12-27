@@ -1,0 +1,5 @@
+[lint.rules]
+# The types that infer a tree's paths, params and search need both: `any` to match every page, guard
+# or layout, and `{}` for one without params or search.
+"@typescript-eslint/no-explicit-any" = "off"
+"@typescript-eslint/no-empty-object-type" = "off"

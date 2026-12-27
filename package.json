@@ -1,0 +1,36 @@
+{
+  "name": "@byearlybird/router",
+  "version": "0.1.0",
+  "description": "A router for React where the app is a tree of pages, guards and layouts, and links are typed from its paths",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/byearlybird/router.git"
+  },
+  "type": "module",
+  "exports": "./src/index.ts",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "bun build --library --target=browser"
+  },
+  "dependencies": {
+    "@nanostores/react": "^2.0.1",
+    "@nanostores/router": "^2.0.1"
+  },
+  "peerDependencies": {
+    "nanostores": "^1.5.5",
+    "react": "^19"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "nanostores": "^1.5.5",
+    "react": "^19",
+    "react-dom": "^19",
+    "typescript": "^7"
+  }
+}

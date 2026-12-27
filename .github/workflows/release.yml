@@ -1,0 +1,52 @@
+# Publishes to npm when a GitHub release is published, at the version its tag names (v0.3.0 publishes 0.3.0). A
+# pre-release goes out under npm's `next` tag rather than `latest`.
+# Uses npm trusted publishing, so no npm token is stored here: the package's settings on npmjs.com trust this
+# workflow (byearlybird/router, release.yml, environment npm).
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  # npm verifies this workflow by its OIDC token and records provenance from it.
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - name: Check the tag matches the package's version
+        run: |
+          version=$(bun -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::package.json is at $version, but the release tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+      - run: bun fmt --check
+      - run: bun lint --max-warnings=0
+      - run: bun check
+      - run: bun test
+      - run: bun run build
+      # `bun publish` can't record provenance yet, and trusted publishing needs npm 11.5.1 or later.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Publish
+        env:
+          DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+        run: |
+          npm install -g npm@latest
+          npm publish ./dist --access public --tag "$DIST_TAG"
