@@ -215,6 +215,36 @@ test("keeps the page up while the next loads, and drops what it no longer needs"
   stop();
 });
 
+test("tells the path of the page that's up", async () => {
+  const { router, session, slow, stop } = createUsersApp();
+  expect(router.$path.get()).toBe("/");
+
+  router.push(USER, { params: { id: "slow" } });
+  await settle();
+  expect(router.$path.get()).toBe("/");
+  slow.resolve();
+  await settle();
+  expect(router.$path.get()).toBe(USER);
+
+  router.push("/users");
+  await settle();
+  router.push(USER, { params: { id: "bad" } });
+  await settle();
+  expect(router.$path.get()).toBe(USER);
+
+  session.set("loading");
+  expect(router.$path.get()).toBeUndefined();
+  session.set("signed-out");
+  await settle();
+  expect(router.$path.get()).toBe("/sign-in");
+
+  history.pushState(null, "", "/nope");
+  window.dispatchEvent(new window.Event("popstate"));
+  await settle();
+  expect(router.$path.get()).toBeUndefined();
+  stop();
+});
+
 test("checks guards before anything loads", async () => {
   const { router, html, session, calls, stop } = createUsersApp();
   session.set("loading");
@@ -663,6 +693,8 @@ function _typeErrors(
   router.href("/", { search: { tab: "logs" } });
   // @ts-expect-error Not a page.
   router.href("/nope");
+  // @ts-expect-error Not a page, so it's never up.
+  expect<"/nope" | undefined>(router.$path.get()).toBeUndefined();
   // @ts-expect-error The page doesn't list this param.
   createPage({ params: ["id"], component: ({ params }) => params.name });
   // @ts-expect-error The data is a string.

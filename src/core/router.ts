@@ -42,6 +42,12 @@ export type CoreRouter<Pages extends PageNode> = {
    * page stays as it was and this rejects, so that the page can say so.
    */
   refresh: () => Promise<void>;
+  /**
+   * The path of the page that's up, or that failed, as it's declared, such as `/teams/:teamId`. It
+   * changes once the next page is ready. `undefined` while nothing is up yet, and when no page
+   * matches. To mark the current link, read it with `useSyncExternalStore`.
+   */
+  $path: Store<Pages["path"] | undefined>;
   /** What `Routes` shows. */
   $view: Store<View>;
 };
@@ -81,6 +87,8 @@ export function createCoreRouter<const Nodes extends readonly TreeNode[]>({
     return getPagePath($url, path, params as {}, Object.fromEntries(given));
   }
 
+  const subscribe = (listener: () => void) => $view.listen(() => listener());
+
   const router = {
     href,
     push: (path: string, options?: LinkOptions) =>
@@ -88,12 +96,15 @@ export function createCoreRouter<const Nodes extends readonly TreeNode[]>({
     replace: (path: string, options?: LinkOptions) =>
       $url.open(href(path, options), true),
     refresh,
-    $view: {
-      get: () => $view.get(),
-      subscribe: (listener: () => void) => $view.listen(() => listener()),
-    },
+    $path: { get: () => shownPath($view.get()), subscribe },
+    $view: { get: () => $view.get(), subscribe },
   };
   return { router: router as CoreRouter<PagesIn<Nodes[number]>>, retry };
+}
+
+function shownPath(view: View): string | undefined {
+  const isPageUp = view.kind === "ready" || view.kind === "error";
+  return isPageUp ? view.path : undefined;
 }
 
 /** Each page's route by its path, in the order they're declared. */

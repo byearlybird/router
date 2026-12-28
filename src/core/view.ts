@@ -34,6 +34,8 @@ export type View =
 type Surroundings = {
   /** The next page is loading. This one stays up until it's ready. */
   isLoading: boolean;
+  /** The page's, as it's declared. */
+  path: string;
   params: Record<string, string>;
   /** The outermost first. A new array each time something is shown. */
   layouts: { node: LayoutNode; data: unknown }[];
@@ -119,7 +121,7 @@ export function createView(
       });
     } catch (error) {
       keepLoads([]);
-      return showError(errorView(error, params));
+      return showError(errorView(error, page.path, params));
     }
     if (decision) {
       keepLoads([]);
@@ -129,7 +131,7 @@ export function createView(
         // Waits for the navigation that led here to reach the history. Otherwise this would
         // replace the entry before it.
         queueMicrotask(() => {
-          if (current === latest) follow(to);
+          if (current === latest) follow(to, page.path);
         });
       }
       return;
@@ -173,7 +175,9 @@ export function createView(
       if (current !== latest) return;
       if (state.kind === "failed") {
         keepLoads(loads.slice(0, loads.indexOf(load)));
-        return showError(errorView(state.error, params, loadedLayouts));
+        return showError(
+          errorView(state.error, page.path, params, loadedLayouts),
+        );
       }
       if (load.node.kind === "layout") {
         loadedLayouts.push({ node: load.node, data: state.result });
@@ -186,18 +190,21 @@ export function createView(
     show({
       kind: "ready",
       isLoading: false,
+      path: page.path,
       params,
       layouts: loadedLayouts,
       content,
     });
   }
 
-  function follow(to: string) {
+  function follow(to: string, fromPath: string) {
     const from = $url.get();
     redirectCount += 1;
     if (redirectCount <= MAX_REDIRECTS) $url.open(to, true);
     if ($url.get() !== from) return;
-    show(errorView(new Error(`Guards keep redirecting, last to ${to}`)));
+    show(
+      errorView(new Error(`Guards keep redirecting, last to ${to}`), fromPath),
+    );
   }
 
   /** Reuses the node's last load if its key is the same, even if it's unfinished. */
@@ -275,10 +282,11 @@ export function createView(
 
 function errorView(
   error: unknown,
+  path: string,
   params: Record<string, string> = {},
   layouts: Surroundings["layouts"] = [],
 ): ErrorView {
-  return { kind: "error", error, isLoading: false, params, layouts };
+  return { kind: "error", error, isLoading: false, path, params, layouts };
 }
 
 function firstDecision(
