@@ -3,7 +3,11 @@
 A router for React where the app is a tree of pages, guards and layouts, and links are typed from its paths. It's built on [Nano Stores Router](https://github.com/nanostores/router).
 
 ```tsx
-import { createGuard, createPage, createRouter } from "@byearlybird/router";
+import {
+  createGuard,
+  createPage,
+  createRouter,
+} from "@byearlybird/router/react";
 import { teamLayout } from "./team-layout";
 
 const requireSession = createGuard(checkSession);
@@ -54,7 +58,7 @@ function TeamLayout({ children }: { children: ReactNode }) {
 - **Where to put components:** a component that reads its own page's or layout's data goes in the same file, because the two refer to each other.
 - **Going back after signing in:** guards get the `url` being opened and its `search`, so one can redirect to `/sign-in?from=…`, and another around the sign-in page can redirect to `search.from`.
 - **Errors:** put an `<ErrorBoundary fallback={…}>` around any part of a component. Around a layout's `children`, it also catches what fails to load inside, and the layout stays up. The router's `error` catches the rest.
-- **What each part does:** the comments in `src/tree.ts`, `src/router.tsx` and `src/error-boundary.tsx`.
+- **What each part does:** the comments in `src/react`.
 - **Splitting it up:** any part of the tree is a value, so it can live in its own file. Files that `router` imports can use it in components and event handlers, but not at the top level, where it may not exist yet.
 
 ## Development

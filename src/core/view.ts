@@ -4,7 +4,6 @@ import {
   type Router as UrlRouter,
 } from "@nanostores/router";
 import { atom, onMount, type ReadableAtom } from "nanostores";
-import type { ReactNode } from "react";
 import type { Decision } from "./decision";
 import type { GuardNode, LayoutNode, PageNode } from "./tree";
 
@@ -30,7 +29,7 @@ export type View =
   /** `error` takes the place of the page, or of the layout that failed and what's inside it. */
   | ({ kind: "error"; error: unknown } & Surroundings)
   /** `content` is what the page rendered. */
-  | ({ kind: "ready"; content: ReactNode } & Surroundings);
+  | ({ kind: "ready"; content: unknown } & Surroundings);
 
 type Surroundings = {
   /** The next page is loading. This one stays up until it's ready. */
@@ -189,7 +188,7 @@ export function createView(
       isLoading: false,
       params,
       layouts: loadedLayouts,
-      content: content as ReactNode,
+      content,
     });
   }
 

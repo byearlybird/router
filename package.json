@@ -9,15 +9,16 @@
     "url": "git+https://github.com/byearlybird/router.git"
   },
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    "./react": "./src/react/index.ts"
+  },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "build": "bun build --library --target=browser"
+    "build": "bun build --library --target=browser --root src"
   },
   "dependencies": {
-    "@nanostores/react": "^2.0.1",
     "@nanostores/router": "^2.0.1",
     "nanostores": "^1.5.5"
   },

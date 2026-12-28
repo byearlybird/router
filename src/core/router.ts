@@ -1,16 +1,9 @@
-import { useStore } from "@nanostores/react";
 import {
   createRouter as createUrlRouter,
   getPagePath,
 } from "@nanostores/router";
-import type { ComponentType, ReactNode } from "react";
-import {
-  ErrorBoundary,
-  ShownContext,
-  type ErrorFallback,
-} from "./error-boundary";
 import type { PageNode, PagesIn, PathParams, TreeNode } from "./tree";
-import { createView, shownId, type Route, type Store, type View } from "./view";
+import { createView, type Route, type Store, type View } from "./view";
 
 type LinkParams<Path extends string> = {
   [Name in keyof PathParams<Path>]: PathParams<Path>[Name] | number;
@@ -36,9 +29,7 @@ type LinkFunction<Pages extends PageNode, Result> = <
   ...args: LinkArgs<Extract<Pages, { path: Path }>, Path>
 ) => Result;
 
-export type Router<Pages extends PageNode> = {
-  /** Renders the current page inside its layouts. */
-  Routes: ComponentType;
+export type CoreRouter<Pages extends PageNode> = {
   /** For an `<a>`. The router handles clicks on it without loading the page again. */
   href: LinkFunction<Pages, string>;
   push: LinkFunction<Pages, void>;
@@ -53,59 +44,30 @@ export type Router<Pages extends PageNode> = {
   $view: Store<View>;
 };
 
-/** When several pages match a URL, the first wins: put `/users/new` before `/users/:id`. */
-export function createRouter<
-  const Nodes extends readonly TreeNode<NoInfer<Context>>[],
-  Context = undefined,
->(options: {
+export type CoreOptions<Nodes, Context> = {
   /**
    * Passed to every guard. When `get` returns something new, everything is checked, loaded and
    * rendered again, so return the same object until it changes.
    */
   context?: Store<Context>;
   routes: Nodes;
-  notFound: ComponentType;
-  /** Replaces the whole page, layouts included, when anything throws outside an `ErrorBoundary`. */
-  error: ErrorFallback;
-  /** Shown until the first page is ready. Nothing by default. */
-  pending?: ComponentType;
-}): Router<PagesIn<Nodes[number]>> {
-  const routes = collectRoutes(options.routes);
+};
+
+/** Everything about a router but showing it, which each framework does its own way. */
+export function createCoreRouter<const Nodes extends readonly TreeNode[]>({
+  context = { get: () => undefined, subscribe: () => () => {} },
+  routes: nodes,
+}: CoreOptions<Nodes, unknown>): {
+  router: CoreRouter<PagesIn<Nodes[number]>>;
+  /** Like `refresh`, but shows an error if that fails. */
+  retry: () => void;
+} {
+  const routes = collectRoutes(nodes);
   const paths: Record<string, string> = Object.fromEntries(
     [...routes.keys()].map((path) => [path, path]),
   );
   const $url = createUrlRouter(paths);
-  const { $view, refresh, retry } = createView(
-    $url,
-    options.context ?? { get: () => undefined, subscribe: () => () => {} },
-    routes,
-  );
-
-  const { notFound: NotFound, error, pending: Pending } = options;
-
-  function Routes(): ReactNode {
-    const view = useStore($view);
-    return (
-      <ShownContext value={{ id: shownId(view), retry }}>
-        <ErrorBoundary fallback={error}>{renderView(view)}</ErrorBoundary>
-      </ShownContext>
-    );
-  }
-
-  function renderView(view: View): ReactNode {
-    switch (view.kind) {
-      case "pending":
-        return Pending ? <Pending /> : null;
-      case "not-found":
-        return <NotFound />;
-      case "error":
-        return wrapInLayouts(view, <Throw error={view.error} />);
-      case "ready":
-        return wrapInLayouts(view, view.content);
-      default:
-        return view satisfies never;
-    }
-  }
+  const { $view, refresh, retry } = createView($url, context, routes);
 
   function href(path: string, params?: object, search: object = {}): string {
     const given = Object.entries(search).filter(
@@ -114,8 +76,7 @@ export function createRouter<
     return getPagePath($url, path, params as {}, Object.fromEntries(given));
   }
 
-  return {
-    Routes,
+  const router = {
     href,
     push: (path: string, params?: object, search?: object) =>
       $url.open(href(path, params, search)),
@@ -126,24 +87,8 @@ export function createRouter<
       get: () => $view.get(),
       subscribe: (listener: () => void) => $view.listen(() => listener()),
     },
-  } as Router<PagesIn<Nodes[number]>>;
-}
-
-/** Hands an error from loading to the nearest boundary, as if a component had thrown it. */
-function Throw({ error }: { error: unknown }): ReactNode {
-  throw error;
-}
-
-/** From the innermost out. */
-function wrapInLayouts(
-  { layouts, params }: Extract<View, { kind: "ready" | "error" }>,
-  content: ReactNode,
-): ReactNode {
-  let wrapped = content;
-  for (const { node, data } of layouts.toReversed()) {
-    wrapped = node.render({ data, params, children: wrapped });
-  }
-  return wrapped;
+  };
+  return { router: router as CoreRouter<PagesIn<Nodes[number]>>, retry };
 }
 
 /** Each page's route by its path, in the order they're declared. */

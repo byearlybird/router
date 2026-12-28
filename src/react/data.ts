@@ -2,8 +2,24 @@ import {
   createContext,
   createElement,
   useContext,
+  type ComponentClass,
   type ReactNode,
 } from "react";
+
+export type WithData<Data> = {
+  /**
+   * What the loader returned, for any component inside. Declare the component in the same file, since
+   * they refer to each other. Throws when used outside.
+   */
+  useData: () => Data;
+};
+
+/**
+ * A component that can call `useData` on what it's declared with. What it returns isn't checked,
+ * because that can depend on the data, whose type would then depend on itself.
+ */
+export type DataComponent<Props> =
+  ((props: Props) => any) | ComponentClass<Props>;
 
 /** Not `undefined`, because a loader can return that. */
 const missing = Symbol("missing");
