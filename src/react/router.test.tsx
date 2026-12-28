@@ -151,18 +151,20 @@ const USER = "/users/:id";
 test("builds links from paths", () => {
   const { router, stop } = createUsersApp();
   expect(router.href("/")).toBe("/");
-  expect(router.href(USER, { id: 1 })).toBe("/users/1");
-  expect(router.href(USER, { id: "a b" }, { tab: "logs" })).toBe(
-    "/users/a%20b?tab=logs",
-  );
-  expect(router.href(USER, { id: "a" }, { tab: undefined })).toBe("/users/a");
+  expect(router.href(USER, { params: { id: 1 } })).toBe("/users/1");
+  expect(
+    router.href(USER, { params: { id: "a b" }, search: { tab: "logs" } }),
+  ).toBe("/users/a%20b?tab=logs");
+  expect(
+    router.href(USER, { params: { id: "a" }, search: { tab: undefined } }),
+  ).toBe("/users/a");
   stop();
 });
 
 test("wraps a page in its layouts, with their data and the page's params", async () => {
   const { router, html, stop } = createUsersApp();
   expect(html()).toBe("<main><p>home</p></main>");
-  router.push(USER, { id: "a" }, { tab: "logs" });
+  router.push(USER, { params: { id: "a" }, search: { tab: "logs" } });
   await settle();
   expect(html()).toBe(
     '<main><section title="a of a,b"><p>A logs</p></section></main>',
@@ -177,7 +179,7 @@ test("wraps a page in its layouts, with their data and the page's params", async
 test("renders a page again only when its params or search change, and loads its layout once", async () => {
   const { router, calls, session, stop } = createUsersApp();
   const push = async (id: string, tab?: "info" | "logs") => {
-    router.push(USER, { id }, { tab });
+    router.push(USER, { params: { id }, search: { tab } });
     await settle();
     return calls.splice(0);
   };
@@ -197,11 +199,11 @@ test("renders a page again only when its params or search change, and loads its 
 
 test("keeps the page up while the next loads, and drops what it no longer needs", async () => {
   const { router, html, calls, signals, slow, stop } = createUsersApp();
-  router.push(USER, { id: "slow" });
+  router.push(USER, { params: { id: "slow" } });
   expect(html()).toBe("<main><p>home</p></main>");
   expect(router.$view.get()).toMatchObject({ kind: "ready", isLoading: true });
 
-  router.push(USER, { id: "b" });
+  router.push(USER, { params: { id: "b" } });
   expect(signals.slow!.aborted).toBe(true);
   // The layout was still loading too, but both pages need it.
   expect(calls).toEqual(["list", "slow info", "b info"]);
@@ -216,7 +218,7 @@ test("keeps the page up while the next loads, and drops what it no longer needs"
 test("checks guards before anything loads", async () => {
   const { router, html, session, calls, stop } = createUsersApp();
   session.set("loading");
-  router.push(USER, { id: "a" });
+  router.push(USER, { params: { id: "a" } });
   await settle();
   expect(html()).toBe("<p>pending</p>");
 
@@ -230,7 +232,7 @@ test("checks guards before anything loads", async () => {
 
 test("loads nothing again when the store changes but the context doesn't", async () => {
   const { router, session, calls, stop } = createUsersApp();
-  router.push(USER, { id: "a" });
+  router.push(USER, { params: { id: "a" } });
   await settle();
   expect(calls.splice(0)).toEqual(["list", "a info"]);
 
@@ -242,7 +244,7 @@ test("loads nothing again when the store changes but the context doesn't", async
 
 test("shows an error until the next page", async () => {
   const { router, html, stop } = createUsersApp();
-  router.push(USER, { id: "bad" });
+  router.push(USER, { params: { id: "bad" } });
   await settle();
   expect(html()).toBe("<p>Error: boom</p>");
   router.push("/");
@@ -336,14 +338,14 @@ function createTeamsApp() {
 
 test("loads a layout again only when a param it lists changes", async () => {
   const { router, loaded, html, stop } = createTeamsApp();
-  router.push("/teams/:teamId", { teamId: "a" });
+  router.push("/teams/:teamId", { params: { teamId: "a" } });
   await settle();
-  router.push("/teams/:teamId/users/:id", { teamId: "a", id: 1 });
+  router.push("/teams/:teamId/users/:id", { params: { teamId: "a", id: 1 } });
   await settle();
   expect(html()).toStartWith('<main title="A">');
   expect(loaded).toEqual(["a"]);
 
-  router.push("/teams/:teamId/users/:id", { teamId: "b", id: 1 });
+  router.push("/teams/:teamId/users/:id", { params: { teamId: "b", id: 1 } });
   await settle();
   expect(html()).toStartWith('<main title="B">');
   expect(loaded).toEqual(["a", "b"]);
@@ -352,11 +354,10 @@ test("loads a layout again only when a param it lists changes", async () => {
 
 test("gives a page's component its data, and the data of the layouts around it", async () => {
   const { router, html, stop } = createTeamsApp();
-  router.push(
-    "/teams/:teamId/users/:id",
-    { teamId: "a", id: 1 },
-    { tab: "logs" },
-  );
+  router.push("/teams/:teamId/users/:id", {
+    params: { teamId: "a", id: 1 },
+    search: { tab: "logs" },
+  });
   await settle();
   expect(html()).toBe('<main title="A">1 logs,A,1,logs</main>');
 
@@ -398,7 +399,7 @@ test("goes back to the guarded URL after signing in", async () => {
     ],
   });
   const { html, stop } = start(router);
-  router.push("/users/:id", { id: "a b" }, { tab: "x&y" });
+  router.push("/users/:id", { params: { id: "a b" }, search: { tab: "x&y" } });
   await settle();
   expect(html()).toBe("sign in");
 
@@ -489,7 +490,7 @@ test("shows what fails to load in the nearest boundary, inside the layouts aroun
   await settle();
   expect(html()).toBe("<main><section><p>page</p></section></main>");
 
-  router.push("/search", {}, { q: "bad" });
+  router.push("/search", { search: { q: "bad" } });
   expect(html()).toBe("<main><button>Error: search</button></main>");
 
   failing.add("outer");
@@ -611,14 +612,20 @@ test("shows a page at several paths, with the params it lists", async () => {
     ],
   });
   const { html, stop } = start(router);
-  router.push("/users/:id", { id: 1 });
+  router.push("/users/:id", { params: { id: 1 } });
   expect(html()).toBe("no database");
-  router.push("/users/:id/databases/:database", { id: 1, database: "a" });
+  router.push("/users/:id/databases/:database", {
+    params: { id: 1, database: "a" },
+  });
   expect(html()).toBe("a");
-  router.push("/teams/:teamId/:id/:database?", { teamId: "x", id: 2 });
+  router.push("/teams/:teamId/:id/:database?", {
+    params: { teamId: "x", id: 2 },
+  });
   expect(html()).toBe("no database");
   // The page doesn't list this param, so it doesn't load again.
-  router.push("/teams/:teamId/:id/:database?", { teamId: "y", id: 2 });
+  router.push("/teams/:teamId/:id/:database?", {
+    params: { teamId: "y", id: 2 },
+  });
   stop();
   expect(seen).toStrictEqual([
     { id: "1" },
@@ -646,12 +653,14 @@ function _typeErrors(
 ) {
   // @ts-expect-error A param is missing.
   router.href(USER);
+  // @ts-expect-error A param is missing here too.
+  router.href(USER, { search: { tab: "logs" } });
   // @ts-expect-error Not this path's param.
-  router.href(USER, { name: "a" });
+  router.href(USER, { params: { name: "a" } });
   // @ts-expect-error Not a tab.
-  router.href(USER, { id: 1 }, { tab: "nope" });
+  router.href(USER, { params: { id: 1 }, search: { tab: "nope" } });
   // @ts-expect-error This page reads no search.
-  router.href("/", {}, { tab: "logs" });
+  router.href("/", { search: { tab: "logs" } });
   // @ts-expect-error Not a page.
   router.href("/nope");
   // @ts-expect-error The page doesn't list this param.

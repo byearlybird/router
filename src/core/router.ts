@@ -16,11 +16,11 @@ type LinkSearch<Page> =
       : Partial<Search>
     : never;
 
-/** Params can be left out when the path doesn't require any. */
+/** The options can be left out when the path doesn't require any params. */
 type LinkArgs<Page, Path extends string> =
   {} extends PathParams<Path>
-    ? [params?: LinkParams<Path>, search?: LinkSearch<Page>]
-    : [params: LinkParams<Path>, search?: LinkSearch<Page>];
+    ? [options?: { params?: LinkParams<Path>; search?: LinkSearch<Page> }]
+    : [options: { params: LinkParams<Path>; search?: LinkSearch<Page> }];
 
 type LinkFunction<Pages extends PageNode, Result> = <
   Path extends Pages["path"],
@@ -28,6 +28,8 @@ type LinkFunction<Pages extends PageNode, Result> = <
   path: Path,
   ...args: LinkArgs<Extract<Pages, { path: Path }>, Path>
 ) => Result;
+
+type LinkOptions = { params?: object; search?: object };
 
 export type CoreRouter<Pages extends PageNode> = {
   /** For an `<a>`. The router handles clicks on it without loading the page again. */
@@ -69,7 +71,10 @@ export function createCoreRouter<const Nodes extends readonly TreeNode[]>({
   const $url = createUrlRouter(paths);
   const { $view, refresh, retry } = createView($url, context, routes);
 
-  function href(path: string, params?: object, search: object = {}): string {
+  function href(
+    path: string,
+    { params, search = {} }: LinkOptions = {},
+  ): string {
     const given = Object.entries(search).filter(
       ([, value]) => value !== undefined,
     );
@@ -78,10 +83,10 @@ export function createCoreRouter<const Nodes extends readonly TreeNode[]>({
 
   const router = {
     href,
-    push: (path: string, params?: object, search?: object) =>
-      $url.open(href(path, params, search)),
-    replace: (path: string, params?: object, search?: object) =>
-      $url.open(href(path, params, search), true),
+    push: (path: string, options?: LinkOptions) =>
+      $url.open(href(path, options)),
+    replace: (path: string, options?: LinkOptions) =>
+      $url.open(href(path, options), true),
     refresh,
     $view: {
       get: () => $view.get(),

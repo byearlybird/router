@@ -28,7 +28,7 @@ export const router = createRouter({
   ],
 });
 
-<a href={router.href("/teams/:teamId", { teamId })}>Open</a>;
+<a href={router.href("/teams/:teamId", { params: { teamId } })}>Open</a>;
 ```
 
 `create…` declares something, `at` gives a page its path, and `wrap` puts pages inside a guard or a layout. So one file shows every path, and what's around it. A page or a layout gives what its `loader` returns to any component inside:
