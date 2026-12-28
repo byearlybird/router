@@ -4,6 +4,11 @@ import {
   getPagePath,
 } from "@nanostores/router";
 import type { ComponentType, ReactNode } from "react";
+import {
+  ErrorBoundary,
+  ShownContext,
+  type ErrorFallback,
+} from "./error-boundary";
 import type { PageNode, PagesIn, PathParams, TreeNode } from "./tree";
 import { createView, type Route, type Store, type View } from "./view";
 
@@ -60,8 +65,8 @@ export function createRouter<
   context?: Store<Context>;
   routes: Nodes;
   notFound: ComponentType;
-  /** Replaces the whole page, layouts included, when anything throws as it opens. */
-  error: ComponentType<{ error: unknown; retry: () => void }>;
+  /** Replaces the whole page, layouts included, when anything throws outside an `ErrorBoundary`. */
+  error: ErrorFallback;
   /** Shown until the first page is ready. Nothing by default. */
   pending?: ComponentType;
 }): Router<PagesIn<Nodes[number]>> {
@@ -70,25 +75,35 @@ export function createRouter<
     [...routes.keys()].map((path) => [path, path]),
   );
   const $url = createUrlRouter(paths);
-  const { $view, refresh } = createView(
+  const { $view, refresh, retry } = createView(
     $url,
     options.context ?? { get: () => undefined, subscribe: () => () => {} },
     routes,
   );
 
-  const { notFound: NotFound, error: Failed, pending: Pending } = options;
+  const { notFound: NotFound, error, pending: Pending } = options;
 
   function Routes(): ReactNode {
     const view = useStore($view);
+    // Loading the next page changes the view, but not its layouts, so boundaries wait for the page.
+    const id = "layouts" in view ? view.layouts : view;
+    return (
+      <ShownContext value={{ id, retry }}>
+        <ErrorBoundary fallback={error}>{renderView(view)}</ErrorBoundary>
+      </ShownContext>
+    );
+  }
+
+  function renderView(view: View): ReactNode {
     switch (view.kind) {
       case "pending":
         return Pending ? <Pending /> : null;
       case "not-found":
         return <NotFound />;
       case "error":
-        return <Failed error={view.error} retry={refresh} />;
+        return wrapInLayouts(view, <Throw error={view.error} />);
       case "ready":
-        return wrapInLayouts(view);
+        return wrapInLayouts(view, view.content);
       default:
         return view satisfies never;
     }
@@ -116,12 +131,16 @@ export function createRouter<
   } as Router<PagesIn<Nodes[number]>>;
 }
 
+/** Hands an error from loading to the nearest boundary, as if a component had thrown it. */
+function Throw({ error }: { error: unknown }): ReactNode {
+  throw error;
+}
+
 /** From the innermost out. */
-function wrapInLayouts({
-  layouts,
-  params,
-  content,
-}: Extract<View, { kind: "ready" }>): ReactNode {
+function wrapInLayouts(
+  { layouts, params }: Extract<View, { kind: "ready" | "error" }>,
+  content: ReactNode,
+): ReactNode {
   let wrapped = content;
   for (const { node, data } of layouts.toReversed()) {
     const Layout = node.component;

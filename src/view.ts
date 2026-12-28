@@ -23,34 +23,49 @@ export type Route = {
 export type View =
   | { kind: "pending" }
   | { kind: "not-found" }
-  | { kind: "error"; error: unknown }
-  | {
-      kind: "ready";
-      /** The next page is loading. This one stays up until it's ready. */
-      isLoading: boolean;
-      params: Record<string, string>;
-      /** The outermost first. */
-      layouts: { node: LayoutNode; data: unknown }[];
-      /** What the page rendered. */
-      content: ReactNode;
-    };
+  /** `error` takes the place of the page, or of the layout that failed and what's inside it. */
+  | ({ kind: "error"; error: unknown } & Surroundings)
+  /** `content` is what the page rendered. */
+  | ({ kind: "ready"; content: ReactNode } & Surroundings);
+
+type Surroundings = {
+  /** The next page is loading. This one stays up until it's ready. */
+  isLoading: boolean;
+  params: Record<string, string>;
+  /** The outermost first. A new array each time something is shown. */
+  layouts: { node: LayoutNode; data: unknown }[];
+};
 
 /** A run of a layout's loader or a page's render, kept while its node stays up with the same key. */
 type Load = {
   node: LayoutNode | PageNode;
-  key: string;
+  /** Missing when working it out failed. */
+  key?: string;
   controller: AbortController;
-  state:
-    | { kind: "loading"; done: Promise<void> }
-    | { kind: "loaded"; result: unknown };
+  state: { kind: "loading"; done: Promise<Settled> } | Settled;
 };
+
+type Settled =
+  { kind: "loaded"; result: unknown } | { kind: "failed"; error: unknown };
+
+/** What a load depends on, and how to run it. */
+type LoadPlan = {
+  key: unknown;
+  start: (signal: AbortSignal) => unknown;
+};
+
+type ErrorView = Extract<View, { kind: "error" }>;
 
 /** Works out what to show from the URL and the context, for as long as something listens. */
 export function createView(
   $url: UrlRouter<Record<string, string>>,
   context: Store<unknown>,
   routes: ReadonlyMap<string, Route>,
-): { $view: ReadableAtom<View>; refresh: () => Promise<void> } {
+): {
+  $view: ReadableAtom<View>;
+  refresh: () => Promise<void>;
+  retry: () => void;
+} {
   const $view = atom<View>({ kind: "pending" });
   let loads: Load[] = [];
   /** Identifies the latest update, so that earlier ones can tell they're stale. */
@@ -72,12 +87,9 @@ export function createView(
     loads = kept;
   }
 
-  function fail(error: unknown) {
-    keepLoads([]);
-    show({ kind: "error", error });
-  }
-
-  async function update(handleError = fail): Promise<void> {
+  async function update(
+    showError: (view: ErrorView) => void = show,
+  ): Promise<void> {
     const current = (latest = {});
 
     const url = $url.get();
@@ -89,61 +101,79 @@ export function createView(
     const { guards, layouts, page } = routes.get(url.route)!;
     const params = withoutMissing(url.params);
 
+    let decision: Decision;
     try {
-      const decision = firstDecision(guards, context.get());
-      if (decision) {
-        keepLoads([]);
-        $view.set({ kind: "pending" });
-        if (decision.kind === "redirect") {
-          // Waits for the navigation that led here to reach the history. Otherwise this would
-          // replace the entry before it.
-          queueMicrotask(() => {
-            if (current === latest) follow(decision.to);
-          });
-        }
-        return;
-      }
-
-      const search = page.readSearch(url.search);
-      const layoutLoads = layouts.map((node) => ({
-        node,
-        load: reuseOrStart(node, "", (signal) => node.loader?.({ signal })),
-      }));
-      const pageLoad = reuseOrStart(
-        page,
-        JSON.stringify([params, search]),
-        (signal) => page.render({ params, search, signal }),
-      );
-      keepLoads([...layoutLoads.map(({ load }) => load), pageLoad]);
-
-      const waiting = loads.flatMap(({ state }) =>
-        state.kind === "loading" ? state.done : [],
-      );
-      if (waiting.length > 0) {
-        const view = $view.get();
-        $view.set(
-          view.kind === "ready"
-            ? { ...view, isLoading: true }
-            : { kind: "pending" },
-        );
-        await Promise.all(waiting);
-        if (current !== latest) return;
-      }
-
-      shownUrl = url;
-      show({
-        kind: "ready",
-        isLoading: false,
-        params,
-        layouts: layoutLoads.map(({ node, load }) => ({
-          node,
-          data: resultOf(load),
-        })),
-        content: resultOf(pageLoad) as ReactNode,
-      });
+      decision = firstDecision(guards, { context: context.get() });
     } catch (error) {
-      if (current === latest) handleError(error);
+      keepLoads([]);
+      return showError(errorView(error, params));
     }
+    if (decision) {
+      keepLoads([]);
+      $view.set({ kind: "pending" });
+      if (decision.kind === "redirect") {
+        const { to } = decision;
+        // Waits for the navigation that led here to reach the history. Otherwise this would
+        // replace the entry before it.
+        queueMicrotask(() => {
+          if (current === latest) follow(to);
+        });
+      }
+      return;
+    }
+
+    const layoutLoads = layouts.map((node) =>
+      reuseOrStart(node, () => {
+        return {
+          key: undefined,
+          start: (signal) => node.loader?.({ signal }),
+        };
+      }),
+    );
+    const pageLoad = reuseOrStart(page, () => {
+      const search = page.readSearch(url.search);
+      return {
+        key: [params, search],
+        start: (signal) => page.render({ params, search, signal }),
+      };
+    });
+    keepLoads([...layoutLoads, pageLoad]);
+
+    if (loads.some(({ state }) => state.kind === "loading")) {
+      const view = $view.get();
+      const isSomethingUp = view.kind === "ready" || view.kind === "error";
+      $view.set(
+        isSomethingUp ? { ...view, isLoading: true } : { kind: "pending" },
+      );
+    }
+
+    // From the outermost in, so that an error is shown inside the layouts around it.
+    const loadedLayouts: Surroundings["layouts"] = [];
+    let content: unknown;
+    for (const load of loads) {
+      // Awaits only what's loading, so that what's ready shows at once.
+      const state =
+        load.state.kind === "loading" ? await load.state.done : load.state;
+      if (current !== latest) return;
+      if (state.kind === "failed") {
+        keepLoads(loads.slice(0, loads.indexOf(load)));
+        return showError(errorView(state.error, params, loadedLayouts));
+      }
+      if (load.node.kind === "layout") {
+        loadedLayouts.push({ node: load.node, data: state.result });
+      } else {
+        content = state.result;
+      }
+    }
+
+    shownUrl = url;
+    show({
+      kind: "ready",
+      isLoading: false,
+      params,
+      layouts: loadedLayouts,
+      content: content as ReactNode,
+    });
   }
 
   function follow(to: string) {
@@ -151,41 +181,40 @@ export function createView(
     redirectCount += 1;
     if (redirectCount <= MAX_REDIRECTS) $url.open(to, true);
     if ($url.get() !== from) return;
-    show({
-      kind: "error",
-      error: new Error(`Guards keep redirecting, last to ${to}`),
-    });
+    show(errorView(new Error(`Guards keep redirecting, last to ${to}`)));
   }
 
   /** Reuses the node's last load if its key is the same, even if it's unfinished. */
-  function reuseOrStart(
-    node: Load["node"],
-    key: string,
-    start: (signal: AbortSignal) => unknown,
-  ): Load {
-    const previous = loads.find((load) => load.node === node);
-    if (previous?.key === key) return previous;
-
+  function reuseOrStart(node: Load["node"], plan: () => LoadPlan): Load {
     const controller = new AbortController();
-    const result = start(controller.signal);
-    const load: Load = {
-      node,
-      key,
-      controller,
-      state: { kind: "loaded", result },
-    };
-    // Tracked from the start, so that it aborts if a later one throws.
-    loads.push(load);
-    if (result instanceof Promise) {
-      const done = result.then((result: unknown) => {
-        load.state = { kind: "loaded", result };
-      });
-      // `update` reports a failure when it waits for this. If a later load throws first, it never
-      // does, and aborting this one would otherwise be an unhandled rejection.
-      done.catch(() => {});
-      load.state = { kind: "loading", done };
+    let key: string | undefined;
+    try {
+      const { key: rawKey, start } = plan();
+      // In an array, because on its own `undefined` has no JSON.
+      key = JSON.stringify([rawKey]);
+      const previous = loads.find(
+        (load) => load.node === node && load.key === key,
+      );
+      if (previous) return previous;
+
+      const result = start(controller.signal);
+      const load: Load = {
+        node,
+        key,
+        controller,
+        state: { kind: "loaded", result },
+      };
+      if (result instanceof Promise) {
+        const done = result.then(
+          (result: unknown) => (load.state = { kind: "loaded", result }),
+          (error: unknown) => (load.state = { kind: "failed", error }),
+        );
+        load.state = { kind: "loading", done };
+      }
+      return load;
+    } catch (error) {
+      return { node, key, controller, state: { kind: "failed", error } };
     }
-    return load;
   }
 
   function updateFromScratch() {
@@ -199,7 +228,7 @@ export function createView(
     const isPageUp = view.kind === "ready" && shownUrl === $url.get();
     if (!isPageUp) return update();
 
-    await update((error) => {
+    await update(({ error }) => {
       keepLoads([]);
       show({ ...view, isLoading: false });
       throw error;
@@ -226,16 +255,23 @@ export function createView(
     };
   });
 
-  return { $view, refresh };
+  return { $view, refresh, retry: updateFromScratch };
 }
 
-function resultOf({ state }: Load): unknown {
-  return state.kind === "loaded" ? state.result : undefined;
+function errorView(
+  error: unknown,
+  params: Record<string, string> = {},
+  layouts: Surroundings["layouts"] = [],
+): ErrorView {
+  return { kind: "error", error, isLoading: false, params, layouts };
 }
 
-function firstDecision(guards: GuardNode[], context: unknown): Decision {
+function firstDecision(
+  guards: GuardNode[],
+  args: Parameters<GuardNode["check"]>[0],
+): Decision {
   for (const guard of guards) {
-    const decision = guard.check({ context });
+    const decision = guard.check(args);
     if (decision) return decision;
   }
 }

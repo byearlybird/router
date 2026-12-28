@@ -1,9 +1,19 @@
-import { expect, test } from "bun:test";
+import "./test-dom";
+import { beforeEach, expect, test } from "bun:test";
 import type { ComponentType } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { createRouter, guard, layout, page, pending, redirect } from "./index";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import {
+  createRouter,
+  ErrorBoundary,
+  guard,
+  layout,
+  page,
+  pending,
+  redirect,
+} from "./index";
 
-// Without a DOM, the router starts at `/` and keeps no history.
+beforeEach(() => history.replaceState(null, "", "/"));
 
 type Session = "loading" | "signed-in" | "signed-out";
 
@@ -37,13 +47,37 @@ function createStore<Value>(value: Value) {
   };
 }
 
+function mount(App: ComponentType) {
+  const container = document.createElement("div");
+  // React listens for clicks here, and they only bubble in the document.
+  document.body.append(container);
+  // Errors are expected here, so React needn't log them.
+  const root = createRoot(container, { onCaughtError: () => {} });
+  return {
+    html: () => {
+      flushSync(() => root.render(<App />));
+      return container.innerHTML;
+    },
+    retry: () => container.querySelector("button")!.click(),
+    stop: () => {
+      root.unmount();
+      container.remove();
+    },
+  };
+}
+
 function start(router: {
   $view: { subscribe: (listener: () => void) => () => void };
   Routes: ComponentType;
 }) {
+  const stopListening = router.$view.subscribe(() => {});
+  const mounted = mount(router.Routes);
   return {
-    stop: router.$view.subscribe(() => {}),
-    html: () => renderToStaticMarkup(<router.Routes />),
+    ...mounted,
+    stop: () => {
+      mounted.stop();
+      stopListening();
+    },
   };
 }
 
@@ -207,30 +241,172 @@ test("shows an error until the next page", async () => {
   stop();
 });
 
-test("aborts a layout's loader when its page throws at once", async () => {
+test("aborts what's inside a layout that fails", async () => {
+  let pageSignal: AbortSignal | undefined;
   const router = createRouter({
     ...fallbacks,
     routes: [
       layout(
         {
-          loader: ({ signal }) =>
-            new Promise<string>((_, reject) => {
-              signal.addEventListener("abort", () => reject(signal.reason));
-            }),
+          loader: () => {
+            throw new Error("boom");
+          },
           component: ({ children }) => children,
         },
         [
-          page("/", () => {
-            throw new Error("boom");
+          page("/", ({ signal }) => {
+            pageSignal = signal;
+            return new Promise<string>((_, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason));
+            });
           }),
         ],
       ),
     ],
   });
   const { html, stop } = start(router);
+  expect(html()).toBe("<p>Error: boom</p>");
+  expect(pageSignal!.aborted).toBe(true);
   // An unhandled rejection would fail this test.
   await settle();
-  expect(html()).toBe("<p>Error: boom</p>");
+  stop();
+});
+
+function createFailingApp() {
+  const failing = new Set<string>();
+  const calls: string[] = [];
+  const load = (name: string) => {
+    calls.push(name);
+    if (failing.has(name)) throw new Error(name);
+  };
+  const Crash = () => {
+    if (failing.has("render")) throw new Error("render");
+    return <p>fine</p>;
+  };
+  const Fallback = ({
+    error,
+    retry,
+  }: {
+    error: unknown;
+    retry: () => void;
+  }) => <button onClick={retry}>{String(error)}</button>;
+
+  const router = createRouter({
+    ...fallbacks,
+    routes: [
+      layout(
+        {
+          loader: async () => load("outer"),
+          component: ({ children }) => (
+            <main>
+              <ErrorBoundary fallback={Fallback}>{children}</ErrorBoundary>
+            </main>
+          ),
+        },
+        [
+          page("/", () => <p>home</p>),
+          page("/crash", () => <Crash />),
+          page(
+            "/search",
+            (raw) => {
+              if (raw.q === "bad") throw new Error("search");
+              return raw;
+            },
+            () => null,
+          ),
+          layout(
+            {
+              loader: async () => load("inner"),
+              component: ({ children }) => <section>{children}</section>,
+            },
+            [
+              page("/page", async () => {
+                load("page");
+                return <p>page</p>;
+              }),
+            ],
+          ),
+        ],
+      ),
+    ],
+  });
+  return { router, failing, calls, ...start(router) };
+}
+
+test("shows what fails to load in the nearest boundary, inside the layouts around it", async () => {
+  const { router, failing, calls, html, retry, stop } = createFailingApp();
+  await settle();
+  calls.length = 0;
+
+  failing.add("page");
+  router.push("/page");
+  await settle();
+  expect(html()).toBe("<main><button>Error: page</button></main>");
+  expect(calls.splice(0)).toEqual(["inner", "page"]);
+
+  router.push("/");
+  expect(html()).toBe("<main><p>home</p></main>");
+
+  failing.add("inner");
+  router.push("/page");
+  await settle();
+  expect(html()).toBe("<main><button>Error: inner</button></main>");
+
+  retry();
+  expect(html()).toBe("<main><button>Error: inner</button></main>");
+  failing.clear();
+  retry();
+  await settle();
+  expect(html()).toBe("<main><section><p>page</p></section></main>");
+
+  router.push("/search", {}, { q: "bad" });
+  expect(html()).toBe("<main><button>Error: search</button></main>");
+
+  failing.add("outer");
+  retry();
+  await settle();
+  expect(html()).toBe("<p>Error: outer</p>");
+  stop();
+});
+
+test("catches what throws as it renders, until a retry or the next page", async () => {
+  const { router, failing, html, retry, stop } = createFailingApp();
+  await settle();
+  failing.add("render");
+  router.push("/crash");
+  expect(html()).toBe("<main><button>Error: render</button></main>");
+
+  router.push("/");
+  expect(html()).toBe("<main><p>home</p></main>");
+
+  router.push("/crash");
+  expect(html()).toContain("Error: render");
+  failing.clear();
+  // Still there until the retry has loaded.
+  expect(html()).toContain("Error: render");
+  retry();
+  await settle();
+  expect(html()).toBe("<main><p>fine</p></main>");
+  stop();
+});
+
+test("tries a boundary's children again outside the router", () => {
+  let isBroken = true;
+  const Crash = () => {
+    if (isBroken) throw new Error("boom");
+    return "fine";
+  };
+  const { html, retry, stop } = mount(() => (
+    <ErrorBoundary
+      fallback={({ retry }) => <button onClick={retry}>retry</button>}
+    >
+      <Crash />
+    </ErrorBoundary>
+  ));
+  expect(html()).toBe("<button>retry</button>");
+  isBroken = false;
+  retry();
+  expect(html()).toBe("fine");
   stop();
 });
 

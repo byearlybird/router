@@ -25,7 +25,8 @@ export const router = createRouter({
 <a href={router.href("/users/:id", { id })}>Open</a>;
 ```
 
-- **What each part does:** the comments in `src/tree.ts` and `src/router.tsx`.
+- **Errors:** put an `<ErrorBoundary fallback={…}>` around any part of a component. Around a layout's `children`, it also catches what fails to load inside, and the layout stays up. The router's `error` catches the rest.
+- **What each part does:** the comments in `src/tree.ts`, `src/router.tsx` and `src/error-boundary.tsx`.
 - **Splitting it up:** any part of the tree is a value, so it can live in its own file. Files that `router` imports can use it in components and event handlers, but not at the top level, where it may not exist yet.
 
 ## Development
