@@ -9,6 +9,7 @@ import {
   createRouter,
 } from "@byearlybird/router/react";
 import { teamLayout } from "./team-layout";
+import { userPage } from "./user-page";
 
 const requireSession = createGuard(checkSession);
 
@@ -17,14 +18,12 @@ export const router = createRouter({
   notFound: NotFound,
   error: ErrorPage,
   routes: [
-    createPage("/sign-in", () => <SignIn />),
+    createPage("/sign-in", { component: SignIn }),
     requireSession.wrap([
-      createPage("/", () => <Home />),
+      createPage("/", { component: Home }),
       teamLayout.wrap([
-        createPage("/teams/:teamId", () => <TeamHome />),
-        createPage("/teams/:teamId/users/:id", async ({ params }) => (
-          <UserPage user={await readUser(params.id)} />
-        )),
+        createPage("/teams/:teamId", { component: TeamHome }),
+        userPage,
       ]),
     ]),
   ],
@@ -33,7 +32,7 @@ export const router = createRouter({
 <a href={router.href("/teams/:teamId", { teamId })}>Open</a>;
 ```
 
-`create…` declares something, and `wrap` puts pages inside it. A layout, or a page with a `loader`, gives its data to any component inside:
+`create…` declares something, and `wrap` puts pages inside it. A page or a layout gives what its `loader` returns to any component inside:
 
 ```tsx
 // team-layout.tsx
@@ -50,6 +49,22 @@ function TeamLayout({ children }: { children: ReactNode }) {
       <h1>{team.name}</h1>
       {children}
     </main>
+  );
+}
+
+// user-page.tsx
+export const userPage = createPage("/teams/:teamId/users/:id", {
+  loader: ({ params, signal }) => readUser(params.id, signal),
+  component: UserPage,
+});
+
+function UserPage() {
+  const user = userPage.useData();
+  const team = teamLayout.useData();
+  return (
+    <p>
+      {user.email} at {team.name}
+    </p>
   );
 }
 ```
