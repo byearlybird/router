@@ -3,12 +3,11 @@
 A router for React where the app is a tree of pages, guards and layouts, and links are typed from its paths. It's built on [Nano Stores Router](https://github.com/nanostores/router).
 
 ```tsx
-import {
-  createGuard,
-  createPage,
-  createRouter,
-} from "@byearlybird/router/react";
+import { createGuard, createRouter } from "@byearlybird/router/react";
+import { homePage } from "./home-page";
+import { signInPage } from "./sign-in-page";
 import { teamLayout } from "./team-layout";
+import { teamPage } from "./team-page";
 import { userPage } from "./user-page";
 
 const requireSession = createGuard(checkSession);
@@ -18,12 +17,12 @@ export const router = createRouter({
   notFound: NotFound,
   error: ErrorPage,
   routes: [
-    createPage("/sign-in", { component: SignIn }),
+    signInPage.at("/sign-in"),
     requireSession.wrap([
-      createPage("/", { component: Home }),
+      homePage.at("/"),
       teamLayout.wrap([
-        createPage("/teams/:teamId", { component: TeamHome }),
-        userPage,
+        teamPage.at("/teams/:teamId"),
+        userPage.at("/teams/:teamId/users/:id"),
       ]),
     ]),
   ],
@@ -32,7 +31,7 @@ export const router = createRouter({
 <a href={router.href("/teams/:teamId", { teamId })}>Open</a>;
 ```
 
-`create…` declares something, and `wrap` puts pages inside it. A page or a layout gives what its `loader` returns to any component inside:
+`create…` declares something, `at` gives a page its path, and `wrap` puts pages inside a guard or a layout. So one file shows every path, and what's around it. A page or a layout gives what its `loader` returns to any component inside:
 
 ```tsx
 // team-layout.tsx
@@ -53,7 +52,8 @@ function TeamLayout({ children }: { children: ReactNode }) {
 }
 
 // user-page.tsx
-export const userPage = createPage("/teams/:teamId/users/:id", {
+export const userPage = createPage({
+  params: ["id"],
   loader: ({ params, signal }) => readUser(params.id, signal),
   component: UserPage,
 });
@@ -70,6 +70,7 @@ function UserPage() {
 ```
 
 - **Loading by param:** a layout's loader runs again only when a param it lists changes. Every page inside must have those params in its path.
+- **Params:** a page can use only the params it lists, and each path it's at must have them. End one in `?`, such as `"tab?"`, if a path can go without it.
 - **Where to put components:** a component that reads its own page's or layout's data goes in the same file, because the two refer to each other.
 - **Going back after signing in:** guards get the `url` being opened and its `search`, so one can redirect to `/sign-in?from=…`, and another around the sign-in page can redirect to `search.from`.
 - **Errors:** put an `<ErrorBoundary fallback={…}>` around any part of a component. Around a layout's `children`, it also catches what fails to load inside, and the layout stays up. The router's `error` catches the rest.

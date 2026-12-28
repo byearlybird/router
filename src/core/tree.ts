@@ -10,8 +10,19 @@ export type PathParams<Path extends string> = Simplify<
 
 export type ReadSearch<Search> = (raw: Record<string, string>) => Search;
 
-export type LoadArgs<Path extends string, Search> = {
-  params: PathParams<Path>;
+/** `["id", "tab?"]` gives `{ id: string; tab?: string }`. */
+export type ListedParams<ParamName extends string> = Simplify<
+  {
+    [Name in ParamName as Name extends `${string}?` ? never : Name]: string;
+  } & {
+    [
+      Name in ParamName as Name extends `${infer Optional}?` ? Optional : never
+    ]?: string;
+  }
+>;
+
+export type LoadArgs<Params, Search> = {
+  params: Params;
   search: Search;
   /** Aborts once the result is no longer wanted. */
   signal: AbortSignal;
@@ -20,9 +31,11 @@ export type LoadArgs<Path extends string, Search> = {
 export type PageNode<Path extends string = string, Search = any> = {
   kind: "page";
   path: Path;
+  /** The params it uses. */
+  paramNames: readonly string[];
   readSearch: ReadSearch<Search>;
   /** Loads what the page needs, and gives what its framework shows. */
-  render: (args: LoadArgs<Path, Search>) => unknown;
+  render: (args: LoadArgs<any, Search>) => unknown;
 };
 
 /** What a guard can check. */
@@ -80,6 +93,13 @@ type PathsWithout<
       ? never
       : Path
   : never;
+
+/** The path itself, or a message if it doesn't always have these params. */
+export type PathWith<ParamName extends string, Path extends string> = [
+  PathsWithout<ParamName, Path>,
+] extends [never]
+  ? Path
+  : `${Path} doesn't have every param that the page lists`;
 
 /** Allows anything, or fails to compile with a message about the first problem. */
 export type RequireParams<

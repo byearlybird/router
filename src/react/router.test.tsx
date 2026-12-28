@@ -109,36 +109,34 @@ function createUsersApp() {
     );
   }
 
-  const userPage = createPage(
-    "/users/:id",
-    (raw) => ({
+  const userPage = createPage({
+    params: ["id"],
+    readSearch: (raw) => ({
       tab: raw.tab === "logs" ? ("logs" as const) : ("info" as const),
     }),
-    {
-      loader: async ({ params, search, signal }) => {
-        calls.push(`${params.id} ${search.tab}`);
-        signals[params.id] = signal;
-        if (params.id === "slow") await slow.promise;
-        if (params.id === "bad") throw new Error("boom");
-        return `${params.id.toUpperCase()} ${search.tab}`;
-      },
-      component: () => <p>{userPage.useData()}</p>,
+    loader: async ({ params, search, signal }) => {
+      calls.push(`${params.id} ${search.tab}`);
+      signals[params.id] = signal;
+      if (params.id === "slow") await slow.promise;
+      if (params.id === "bad") throw new Error("boom");
+      return `${params.id.toUpperCase()} ${search.tab}`;
     },
-  );
+    component: () => <p>{userPage.useData()}</p>,
+  });
 
   const router = createRouter({
     ...fallbacks,
     context: session,
     routes: [
-      createPage("/sign-in", { component: () => <p>sign in</p> }),
+      createPage({ component: () => <p>sign in</p> }).at("/sign-in"),
       createGuard(requireSession).wrap([
         createLayout({
           component: ({ children }) => <main>{children}</main>,
         }).wrap([
-          createPage("/", { component: () => <p>home</p> }),
+          createPage({ component: () => <p>home</p> }).at("/"),
           usersLayout.wrap([
-            createPage("/users", { component: () => <p>no user</p> }),
-            userPage,
+            createPage({ component: () => <p>no user</p> }).at("/users"),
+            userPage.at("/users/:id"),
           ]),
         ]),
       ]),
@@ -263,7 +261,7 @@ test("aborts what's inside a layout that fails", async () => {
         },
         component: ({ children }) => children,
       }).wrap([
-        createPage("/", {
+        createPage({
           loader: ({ signal }) => {
             pageSignal = signal;
             return new Promise<string>((_, reject) => {
@@ -271,7 +269,7 @@ test("aborts what's inside a layout that fails", async () => {
             });
           },
           component: () => null,
-        }),
+        }).at("/"),
       ]),
     ],
   });
@@ -298,14 +296,12 @@ function createTeamsApp() {
     return <main title={teamLayout.useData().name}>{children}</main>;
   }
 
-  const userPage = createPage(
-    "/teams/:teamId/users/:id",
-    (raw) => ({ tab: raw.tab ?? "info" }),
-    {
-      loader: async ({ params, search }) => `${params.id} ${search.tab}`,
-      component: UserPage,
-    },
-  );
+  const userPage = createPage({
+    params: ["id"],
+    readSearch: (raw) => ({ tab: raw.tab ?? "info" }),
+    loader: async ({ params, search }) => `${params.id} ${search.tab}`,
+    component: UserPage,
+  });
   function UserPage({
     params,
     search,
@@ -322,15 +318,16 @@ function createTeamsApp() {
   const router = createRouter({
     ...fallbacks,
     routes: [
-      createPage("/", { component: () => null }),
-      createPage("/outside", {
+      createPage({ component: () => null }).at("/"),
+      createPage({
         component: () => <UserPage params={{ id: "" }} search={{ tab: "" }} />,
-      }),
+      }).at("/outside"),
       teamLayout.wrap([
-        createPage("/teams/:teamId", {
+        createPage({
+          params: ["teamId"],
           component: ({ params }) => params.teamId,
-        }),
-        userPage,
+        }).at("/teams/:teamId"),
+        userPage.at("/teams/:teamId/users/:id"),
       ]),
     ],
   });
@@ -365,7 +362,7 @@ test("gives a page's component its data, and the data of the layouts around it",
 
   router.push("/outside");
   expect(html()).toBe(
-    "<p>Error: useData() was called outside the page /teams/:teamId/users/:id</p>",
+    "<p>Error: useData() was called outside the page UserPage</p>",
   );
   stop();
 });
@@ -376,7 +373,7 @@ test("goes back to the guarded URL after signing in", async () => {
     ...fallbacks,
     context: session,
     routes: [
-      createPage("/", { component: () => null }),
+      createPage({ component: () => null }).at("/"),
       createGuard(
         ({
           context,
@@ -386,15 +383,17 @@ test("goes back to the guarded URL after signing in", async () => {
           search: { from?: string };
         }) =>
           context === "signed-in" ? redirect(search.from ?? "/") : undefined,
-      ).wrap([createPage("/sign-in", { component: () => "sign in" })]),
+      ).wrap([createPage({ component: () => "sign in" }).at("/sign-in")]),
       createGuard(({ context, url }: { context: Session; url: string }) =>
         context === "signed-out"
           ? redirect(`/sign-in?from=${encodeURIComponent(url)}`)
           : undefined,
       ).wrap([
-        createPage("/users/:id", (raw) => raw, {
+        createPage({
+          params: ["id"],
+          readSearch: (raw) => raw,
           component: ({ params, search }) => `${params.id} ${search.tab}`,
-        }),
+        }).at("/users/:id"),
       ]),
     ],
   });
@@ -440,24 +439,23 @@ function createFailingApp() {
           </main>
         ),
       }).wrap([
-        createPage("/", { component: () => <p>home</p> }),
-        createPage("/crash", { component: Crash }),
-        createPage(
-          "/search",
-          (raw) => {
+        createPage({ component: () => <p>home</p> }).at("/"),
+        createPage({ component: Crash }).at("/crash"),
+        createPage({
+          readSearch: (raw) => {
             if (raw.q === "bad") throw new Error("search");
             return raw;
           },
-          { component: () => null },
-        ),
+          component: () => null,
+        }).at("/search"),
         createLayout({
           loader: async () => load("inner"),
           component: ({ children }) => <section>{children}</section>,
         }).wrap([
-          createPage("/page", {
+          createPage({
             loader: async () => load("page"),
             component: () => <p>page</p>,
-          }),
+          }).at("/page"),
         ]),
       ]),
     ],
@@ -544,13 +542,13 @@ test("tries a boundary's children again outside the router", () => {
 
 test("keeps the page up when refreshing it fails", async () => {
   let reply = () => Promise.resolve("first");
-  const homePage = createPage("/", {
+  const homePage = createPage({
     loader: () => reply(),
     component: () => <p>{homePage.useData()}</p>,
   });
   const router = createRouter({
     ...fallbacks,
-    routes: [homePage],
+    routes: [homePage.at("/")],
   });
   const { html, stop } = start(router);
   await settle();
@@ -578,9 +576,9 @@ test("shows an error when a guard throws or redirects forever", async () => {
       createGuard(({ context }: { context: Mode }) => {
         if (context === "throw") throw new Error("boom");
         return redirect(context === "self" ? "/" : "/other");
-      }).wrap([createPage("/", { component: () => null })]),
+      }).wrap([createPage({ component: () => null }).at("/")]),
       createGuard(() => redirect("/")).wrap([
-        createPage("/other", { component: () => null }),
+        createPage({ component: () => null }).at("/other"),
       ]),
     ],
   });
@@ -594,24 +592,39 @@ test("shows an error when a guard throws or redirects forever", async () => {
   stop();
 });
 
-test("leaves out optional params that are missing", () => {
-  let seen: object | undefined;
+test("shows a page at several paths, with the params it lists", async () => {
+  const seen: object[] = [];
+  const userPage = createPage({
+    params: ["id", "database?"],
+    loader: ({ params }) => {
+      seen.push(params);
+    },
+    component: ({ params }) => params.database ?? "no database",
+  });
   const router = createRouter({
     ...fallbacks,
     routes: [
-      createPage("/", { component: () => null }),
-      createPage("/users/:tab?", {
-        loader: ({ params }) => {
-          seen = params;
-        },
-        component: () => null,
-      }),
+      createPage({ component: () => null }).at("/"),
+      userPage.at("/users/:id"),
+      userPage.at("/users/:id/databases/:database"),
+      userPage.at("/teams/:teamId/:id/:database?"),
     ],
   });
-  const { stop } = start(router);
-  router.push("/users/:tab?");
+  const { html, stop } = start(router);
+  router.push("/users/:id", { id: 1 });
+  expect(html()).toBe("no database");
+  router.push("/users/:id/databases/:database", { id: 1, database: "a" });
+  expect(html()).toBe("a");
+  router.push("/teams/:teamId/:id/:database?", { teamId: "x", id: 2 });
+  expect(html()).toBe("no database");
+  // The page doesn't list this param, so it doesn't load again.
+  router.push("/teams/:teamId/:id/:database?", { teamId: "y", id: 2 });
   stop();
-  expect(seen).toEqual({});
+  expect(seen).toStrictEqual([
+    { id: "1" },
+    { id: "1", database: "a" },
+    { id: "2" },
+  ]);
 });
 
 test("refuses two pages with the same path", () => {
@@ -619,8 +632,8 @@ test("refuses two pages with the same path", () => {
     createRouter({
       ...fallbacks,
       routes: [
-        createPage("/a", { component: () => null }),
-        createPage("/a", { component: () => null }),
+        createPage({ component: () => null }).at("/a"),
+        createPage({ component: () => null }).at("/a"),
       ],
     }),
   ).toThrow("Two pages have the path /a");
@@ -641,29 +654,47 @@ function _typeErrors(
   router.href("/", {}, { tab: "logs" });
   // @ts-expect-error Not a page.
   router.href("/nope");
-  // @ts-expect-error Not this path's param.
-  createPage("/users/:id", { component: ({ params }) => params.name });
+  // @ts-expect-error The page doesn't list this param.
+  createPage({ params: ["id"], component: ({ params }) => params.name });
   // @ts-expect-error The data is a string.
   teamLayout.useData().name.toFixed();
   // @ts-expect-error The data is a string.
   userPage.useData().toFixed();
   // @ts-expect-error A page without a loader has no data.
-  createPage("/", { component: () => null })
+  createPage({ component: () => null })
     .useData()
     .toString();
-  createPage("/users/:id", {
-    // @ts-expect-error Not this path's param.
+  createPage({
+    params: ["id"],
+    // @ts-expect-error The page doesn't list this param.
     loader: ({ params }) => params.name,
     component: () => null,
   });
-  createPage("/users/:id", {
+  createPage({
+    params: ["id"],
     loader: () => 1,
-    // @ts-expect-error This path doesn't have the param that the component needs.
+    // @ts-expect-error The page doesn't list the param that the component needs.
     component: ({ params }: { params: { name: string } }) => params.name,
   });
-  createPage("/users", {
+  createPage({
+    params: ["tab?"],
+    // @ts-expect-error The param may be missing.
+    component: ({ params }) => params.tab.length,
+  });
+  // @ts-expect-error The path doesn't have the param that the page lists.
+  userPage.at("/users");
+  // @ts-expect-error The path names it differently.
+  userPage.at("/users/:userId");
+  // @ts-expect-error The param is optional in this path.
+  userPage.at("/users/:id?");
+  createPage({
+    // @ts-expect-error The component needs a search that this doesn't give.
+    readSearch: (raw) => ({ query: raw.query }),
+    component: ({ search }: { search: { tab: string } }) => search.tab,
+  });
+  // @ts-expect-error The page reads no search.
+  createPage({
     loader: () => 1,
-    // @ts-expect-error The page reads no search.
     component: ({ search }: { search: { tab: string } }) => search.tab,
   });
   createLayout({
@@ -677,20 +708,25 @@ function _typeErrors(
     component: ({ params }) => params.id.length,
   });
   // @ts-expect-error Not every page inside has the param.
-  teamLayout.wrap([userPage, createPage("/users", { component: () => null })]);
+  teamLayout.wrap([
+    userPage.at("/teams/:teamId/users/:id"),
+    createPage({ component: () => null }).at("/users"),
+  ]);
   // @ts-expect-error Nor here, inside a guard.
   teamLayout.wrap([
-    createGuard(() => {}).wrap([createPage("/", { component: () => null })]),
+    createGuard(() => {}).wrap([createPage({ component: () => null }).at("/")]),
   ]);
   // @ts-expect-error The param is optional in this page.
-  teamLayout.wrap([createPage("/teams/:teamId?", { component: () => null })]);
+  teamLayout.wrap([
+    createPage({ component: () => null }).at("/teams/:teamId?"),
+  ]);
   createRouter({
     ...fallbacks,
     context: createStore(1),
     routes: [
       // @ts-expect-error The guard checks a session, not a number.
       createGuard(requireSession).wrap([
-        createPage("/", { component: () => null }),
+        createPage({ component: () => null }).at("/"),
       ]),
     ],
   });

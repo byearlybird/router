@@ -137,9 +137,7 @@ export function createView(
 
     const layoutLoads = layouts.map((node) =>
       reuseOrStart(node, () => {
-        const listedParams = Object.fromEntries(
-          node.paramNames.map((name) => [name, params[name]]),
-        );
+        const listedParams = pick(params, node.paramNames);
         return {
           key: listedParams,
           start: (signal) => node.loader?.({ params: listedParams, signal }),
@@ -147,10 +145,12 @@ export function createView(
       }),
     );
     const pageLoad = reuseOrStart(page, () => {
+      const listedParams = pick(params, page.paramNames);
       const search = page.readSearch(url.search);
       return {
-        key: [params, search],
-        start: (signal) => page.render({ params, search, signal }),
+        key: [listedParams, search],
+        start: (signal) =>
+          page.render({ params: listedParams, search, signal }),
       };
     });
     keepLoads([...layoutLoads, pageLoad]);
@@ -289,6 +289,16 @@ function firstDecision(
     const decision = guard.check(args);
     if (decision) return decision;
   }
+}
+
+/** Leaves out the ones that are missing. */
+function pick(
+  params: Record<string, string>,
+  names: readonly string[],
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(params).filter(([name]) => names.includes(name)),
+  );
 }
 
 /** Nano Stores Router gives an optional param that's missing as an empty string. */
