@@ -1,4 +1,8 @@
-import type { Page, Router as UrlRouter } from "@nanostores/router";
+import {
+  getPagePath,
+  type Page,
+  type Router as UrlRouter,
+} from "@nanostores/router";
 import { atom, onMount, type ReadableAtom } from "nanostores";
 import type { ReactNode } from "react";
 import type { Decision } from "./decision";
@@ -36,6 +40,12 @@ type Surroundings = {
   layouts: { node: LayoutNode; data: unknown }[];
 };
 
+/** Identifies what's shown. Stays the same while the next page loads, and when a refresh fails. */
+export function shownId(view: View): unknown {
+  const isInLayouts = view.kind === "ready" || view.kind === "error";
+  return isInLayouts ? view.layouts : view;
+}
+
 /** A run of a layout's loader or a page's render, kept while its node stays up with the same key. */
 type Load = {
   node: LayoutNode | PageNode;
@@ -50,7 +60,7 @@ type Settled =
 
 /** What a load depends on, and how to run it. */
 type LoadPlan = {
-  key: unknown;
+  key: object;
   start: (signal: AbortSignal) => unknown;
 };
 
@@ -105,7 +115,7 @@ export function createView(
     try {
       decision = firstDecision(guards, {
         context: context.get(),
-        url: toHref(url),
+        url: getPagePath($url, url, url.search) + url.hash,
         search: url.search,
       });
     } catch (error) {
@@ -128,10 +138,12 @@ export function createView(
 
     const layoutLoads = layouts.map((node) =>
       reuseOrStart(node, () => {
-        const deps = node.loaderDeps?.({ params });
+        const listedParams = Object.fromEntries(
+          node.paramNames.map((name) => [name, params[name]]),
+        );
         return {
-          key: deps,
-          start: (signal) => node.loader?.({ deps, signal }),
+          key: listedParams,
+          start: (signal) => node.loader?.({ params: listedParams, signal }),
         };
       }),
     );
@@ -195,8 +207,7 @@ export function createView(
     let key: string | undefined;
     try {
       const { key: rawKey, start } = plan();
-      // In an array, because on its own `undefined` has no JSON.
-      key = JSON.stringify([rawKey]);
+      key = JSON.stringify(rawKey);
       const previous = loads.find(
         (load) => load.node === node && load.key === key,
       );
@@ -269,12 +280,6 @@ function errorView(
   layouts: Surroundings["layouts"] = [],
 ): ErrorView {
   return { kind: "error", error, isLoading: false, params, layouts };
-}
-
-/** The part of a URL after its origin. */
-function toHref({ path, search, hash }: Page<Record<string, string>>): string {
-  const query = new URLSearchParams(search).toString();
-  return path + (query && `?${query}`) + hash;
 }
 
 function firstDecision(

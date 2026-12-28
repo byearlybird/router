@@ -3,18 +3,22 @@
 A router for React where the app is a tree of pages, guards and layouts, and links are typed from its paths. It's built on [Nano Stores Router](https://github.com/nanostores/router).
 
 ```tsx
-import { createRouter, guard, layout, page } from "@byearlybird/router";
+import { createGuard, createPage, createRouter } from "@byearlybird/router";
+import { teamLayout } from "./team-layout";
+
+const requireSession = createGuard(checkSession);
 
 export const router = createRouter({
   context: { get: () => account.session, subscribe: account.subscribe },
   notFound: NotFound,
   error: ErrorPage,
   routes: [
-    page("/sign-in", () => <SignIn />),
-    guard(requireSession, [
-      layout({ loader: listUsers, component: UsersLayout }, [
-        page("/", () => <NoUserOpen />),
-        page("/users/:id", async ({ params }) => (
+    createPage("/sign-in", () => <SignIn />),
+    requireSession.wrap([
+      createPage("/", () => <Home />),
+      teamLayout.wrap([
+        createPage("/teams/:teamId", () => <TeamHome />),
+        createPage("/teams/:teamId/users/:id", async ({ params }) => (
           <UserPage user={await readUser(params.id)} />
         )),
       ]),
@@ -22,22 +26,32 @@ export const router = createRouter({
   ],
 });
 
-<a href={router.href("/users/:id", { id })}>Open</a>;
+<a href={router.href("/teams/:teamId", { teamId })}>Open</a>;
 ```
 
-- **Loading by param:** return the params a layout's loader uses from `loaderDeps`. The loader gets them as `deps`, and runs again when they change.
+`create…` declares something, and `wrap` puts pages inside it. A layout, or a page with a `loader`, gives its data to any component inside:
 
-  ```tsx
-  layout(
-    {
-      loaderDeps: ({ params }) => ({ teamId: params.teamId }),
-      loader: ({ deps, signal }) => readTeam(deps.teamId, signal),
-      component: TeamLayout,
-    },
-    [page("/teams/:teamId", ({ params }) => <Team id={params.teamId} />)],
+```tsx
+// team-layout.tsx
+export const teamLayout = createLayout({
+  params: ["teamId"],
+  loader: ({ params, signal }) => readTeam(params.teamId, signal),
+  component: TeamLayout,
+});
+
+function TeamLayout({ children }: { children: ReactNode }) {
+  const team = teamLayout.useData();
+  return (
+    <main>
+      <h1>{team.name}</h1>
+      {children}
+    </main>
   );
-  ```
+}
+```
 
+- **Loading by param:** a layout's loader runs again only when a param it lists changes. Every page inside must have those params in its path.
+- **Where to put components:** a component that reads its own page's or layout's data goes in the same file, because the two refer to each other.
 - **Going back after signing in:** guards get the `url` being opened and its `search`, so one can redirect to `/sign-in?from=…`, and another around the sign-in page can redirect to `search.from`.
 - **Errors:** put an `<ErrorBoundary fallback={…}>` around any part of a component. Around a layout's `children`, it also catches what fails to load inside, and the layout stays up. The router's `error` catches the rest.
 - **What each part does:** the comments in `src/tree.ts`, `src/router.tsx` and `src/error-boundary.tsx`.

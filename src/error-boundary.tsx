@@ -21,23 +21,21 @@ type Shown = {
 
 export const ShownContext = createContext<Shown>({ id: undefined });
 
+type BoundaryProps = {
+  fallback: ErrorFallback;
+  children: ReactNode;
+};
+
 /**
  * Shows `fallback` in place of its children when one of them throws, until the next page or a
  * successful `retry`. Around a layout's `children`, it also catches what the page or a layout
  * inside throws as it loads, and the layout stays up.
  */
-export function ErrorBoundary(props: {
-  fallback: ErrorFallback;
-  children: ReactNode;
-}): ReactNode {
+export function ErrorBoundary(props: BoundaryProps): ReactNode {
   return <Catch {...props} shown={useContext(ShownContext)} />;
 }
 
-type CatchProps = {
-  fallback: ErrorFallback;
-  children: ReactNode;
-  shown: Shown;
-};
+type CatchProps = BoundaryProps & { shown: Shown };
 
 type CatchState = {
   /** Wrapped, because anything can be thrown, even `undefined`. */

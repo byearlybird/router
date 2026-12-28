@@ -10,7 +10,7 @@ import {
   type ErrorFallback,
 } from "./error-boundary";
 import type { PageNode, PagesIn, PathParams, TreeNode } from "./tree";
-import { createView, type Route, type Store, type View } from "./view";
+import { createView, shownId, type Route, type Store, type View } from "./view";
 
 type LinkParams<Path extends string> = {
   [Name in keyof PathParams<Path>]: PathParams<Path>[Name] | number;
@@ -85,10 +85,8 @@ export function createRouter<
 
   function Routes(): ReactNode {
     const view = useStore($view);
-    // Loading the next page changes the view, but not its layouts, so boundaries wait for the page.
-    const id = "layouts" in view ? view.layouts : view;
     return (
-      <ShownContext value={{ id, retry }}>
+      <ShownContext value={{ id: shownId(view), retry }}>
         <ErrorBoundary fallback={error}>{renderView(view)}</ErrorBoundary>
       </ShownContext>
     );
@@ -143,12 +141,7 @@ function wrapInLayouts(
 ): ReactNode {
   let wrapped = content;
   for (const { node, data } of layouts.toReversed()) {
-    const Layout = node.component;
-    wrapped = (
-      <Layout params={params} data={data}>
-        {wrapped}
-      </Layout>
-    );
+    wrapped = node.render({ data, params, children: wrapped });
   }
   return wrapped;
 }
