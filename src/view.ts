@@ -103,7 +103,11 @@ export function createView(
 
     let decision: Decision;
     try {
-      decision = firstDecision(guards, { context: context.get() });
+      decision = firstDecision(guards, {
+        context: context.get(),
+        url: toHref(url),
+        search: url.search,
+      });
     } catch (error) {
       keepLoads([]);
       return showError(errorView(error, params));
@@ -124,9 +128,10 @@ export function createView(
 
     const layoutLoads = layouts.map((node) =>
       reuseOrStart(node, () => {
+        const deps = node.loaderDeps?.({ params });
         return {
-          key: undefined,
-          start: (signal) => node.loader?.({ signal }),
+          key: deps,
+          start: (signal) => node.loader?.({ deps, signal }),
         };
       }),
     );
@@ -264,6 +269,12 @@ function errorView(
   layouts: Surroundings["layouts"] = [],
 ): ErrorView {
   return { kind: "error", error, isLoading: false, params, layouts };
+}
+
+/** The part of a URL after its origin. */
+function toHref({ path, search, hash }: Page<Record<string, string>>): string {
+  const query = new URLSearchParams(search).toString();
+  return path + (query && `?${query}`) + hash;
 }
 
 function firstDecision(

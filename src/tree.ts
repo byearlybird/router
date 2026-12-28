@@ -25,15 +25,25 @@ export type PageNode<Path extends string = string, Search = any> = {
   render: Render<Path, Search>;
 };
 
+/** What a guard can check. */
+type GuardArgs<Context> = {
+  context: Context;
+  /** The path being opened, with its query string and hash. A `redirect` can lead back to it. */
+  url: string;
+  /** The query string's values. */
+  search: Record<string, string>;
+};
+
 export type GuardNode<Context = any, Children = readonly TreeNode[]> = {
   kind: "guard";
-  check: (args: { context: Context }) => Decision;
+  check: (args: GuardArgs<Context>) => Decision;
   children: Children;
 };
 
 export type LayoutNode<Children = readonly TreeNode[]> = {
   kind: "layout";
-  loader?: (args: { signal: AbortSignal }) => unknown;
+  loaderDeps?: (args: { params: any }) => unknown;
+  loader?: (args: { deps: any; signal: AbortSignal }) => unknown;
   component: ComponentType<any>;
   children: Children;
 };
@@ -59,10 +69,14 @@ export type PagesIn<Node> =
 
 type KeysOfAny<Union> = Union extends unknown ? keyof Union : never;
 
-/** All optional, because each page has only its own. */
-type ParamsOfAny<Children extends readonly unknown[]> = {
-  [Name in KeysOfAny<PathParams<PagesIn<Children[number]>["path"]>>]?: string;
-};
+/** The open page's params, which are optional unless every page has them. */
+type ParamsOfAny<Children extends readonly unknown[]> = ParamsInUnion<
+  PathParams<PagesIn<Children[number]>["path"]>
+>;
+
+type ParamsInUnion<Params> = Simplify<
+  { [Name in KeysOfAny<Params>]?: string } & Pick<Params, keyof Params>
+>;
 
 /**
  * Declares a page by its full path. `render` fetches what the page needs and returns it. It isn't a
@@ -94,25 +108,33 @@ export function page(
  * whenever the context changes. They only decide what to show: the server still has to check access.
  */
 export function guard<Context, const Children extends readonly TreeNode[]>(
-  check: (args: { context: Context }) => Decision,
+  check: (args: GuardArgs<Context>) => Decision,
   children: Children,
 ): GuardNode<Context, Children> {
   return { kind: "guard", check, children };
 }
 
 /**
- * Wraps its children. Its loader runs when one of them first opens, and not again while moving
- * between them.
+ * Wraps its children. Its loader runs when one of them first opens, and while moving between them,
+ * only when its `loaderDeps` change.
  */
 export function layout<
   const Children extends readonly TreeNode[],
   Data = undefined,
+  Deps = undefined,
 >(
   options: {
-    loader?: (args: { signal: AbortSignal }) => Data | Promise<Data>;
+    /**
+     * Picks the params that the loader uses, which it gets as `deps`. They're compared as JSON.
+     * Return only what it uses, because it runs again when any of them change.
+     */
+    loaderDeps?: (args: { params: ParamsOfAny<Children> }) => Deps;
+    loader?: (args: {
+      deps: Deps;
+      signal: AbortSignal;
+    }) => Data | Promise<Data>;
     component: ComponentType<{
       data: Data;
-      /** The open page's. */
       params: ParamsOfAny<Children>;
       children: ReactNode;
     }>;

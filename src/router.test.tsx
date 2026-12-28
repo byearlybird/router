@@ -272,6 +272,90 @@ test("aborts what's inside a layout that fails", async () => {
   stop();
 });
 
+test("loads a layout again only when its deps change", async () => {
+  const loaded: string[] = [];
+  const router = createRouter({
+    ...fallbacks,
+    routes: [
+      page("/", () => null),
+      layout(
+        {
+          loaderDeps: ({ params }) => ({ teamId: params.teamId }),
+          loader: async ({ deps }) => {
+            loaded.push(deps.teamId);
+            return deps.teamId.toUpperCase();
+          },
+          component: ({ data, children }) => (
+            <main title={data}>{children}</main>
+          ),
+        },
+        [
+          page("/teams/:teamId", ({ params }) => params.teamId),
+          page("/teams/:teamId/users/:id", ({ params }) => params.id),
+        ],
+      ),
+    ],
+  });
+  const { html, stop } = start(router);
+  router.push("/teams/:teamId", { teamId: "a" });
+  await settle();
+  router.push("/teams/:teamId/users/:id", { teamId: "a", id: 1 });
+  await settle();
+  expect(html()).toBe('<main title="A">1</main>');
+  expect(loaded).toEqual(["a"]);
+
+  router.push("/teams/:teamId/users/:id", { teamId: "b", id: 1 });
+  await settle();
+  expect(html()).toBe('<main title="B">1</main>');
+  expect(loaded).toEqual(["a", "b"]);
+  stop();
+});
+
+test("goes back to the guarded URL after signing in", async () => {
+  const session = createStore<Session>("signed-out");
+  const router = createRouter({
+    ...fallbacks,
+    context: session,
+    routes: [
+      page("/", () => null),
+      guard(
+        ({
+          context,
+          search,
+        }: {
+          context: Session;
+          search: { from?: string };
+        }) =>
+          context === "signed-in" ? redirect(search.from ?? "/") : undefined,
+        [page("/sign-in", () => "sign in")],
+      ),
+      guard(
+        ({ context, url }: { context: Session; url: string }) =>
+          context === "signed-out"
+            ? redirect(`/sign-in?from=${encodeURIComponent(url)}`)
+            : undefined,
+        [
+          page(
+            "/users/:id",
+            (raw) => raw,
+            ({ params, search }) => `${params.id} ${search.tab}`,
+          ),
+        ],
+      ),
+    ],
+  });
+  const { html, stop } = start(router);
+  router.push("/users/:id", { id: "a b" }, { tab: "x&y" });
+  await settle();
+  expect(html()).toBe("sign in");
+
+  session.set("signed-in");
+  await settle();
+  expect(html()).toBe("a b x&amp;y");
+  expect(location.pathname + location.search).toBe("/users/a%20b?tab=x%26y");
+  stop();
+});
+
 function createFailingApp() {
   const failing = new Set<string>();
   const calls: string[] = [];
@@ -514,6 +598,31 @@ function _typeErrors({ router }: ReturnType<typeof createUsersApp>) {
       component: ({ data }: { data: string }) => data,
     },
     [],
+  );
+  layout(
+    {
+      // @ts-expect-error Not every page inside has this param.
+      loaderDeps: ({ params }) => params.id.length,
+      component: () => null,
+    },
+    [page("/users", () => null), page("/users/:id", () => null)],
+  );
+  layout(
+    {
+      // @ts-expect-error The param is optional in one of the pages.
+      loaderDeps: ({ params }) => params.id.length,
+      component: () => null,
+    },
+    [page("/a/:id", () => null), page("/b/:id?", () => null)],
+  );
+  layout(
+    {
+      loaderDeps: ({ params }) => ({ id: params.id }),
+      // @ts-expect-error The param is a string.
+      loader: ({ deps }) => deps.id.toFixed(),
+      component: () => null,
+    },
+    [guard(() => {}, [page("/users/:id", () => null)])],
   );
   createRouter({
     ...fallbacks,
