@@ -3,3 +3,7 @@
 # or layout, and `{}` for one without params or search.
 "@typescript-eslint/no-explicit-any" = "off"
 "@typescript-eslint/no-empty-object-type" = "off"
+
+[fmt]
+# Installed from other repositories, whose formatting they keep
+ignorePatterns = [".agents/**"]

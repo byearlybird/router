@@ -16,7 +16,6 @@ type LinkSearch<Page> =
       : Partial<Search>
     : never;
 
-/** The options can be left out when the path doesn't require any params. */
 type LinkArgs<Page, Path extends string> =
   {} extends PathParams<Path>
     ? [options?: { params?: LinkParams<Path>; search?: LinkSearch<Page> }]

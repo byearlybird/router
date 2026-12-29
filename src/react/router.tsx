@@ -71,7 +71,6 @@ function Throw({ error }: { error: unknown }): ReactNode {
   throw error;
 }
 
-/** From the innermost out. */
 function wrapInLayouts(
   { layouts, params }: Extract<View, { kind: "ready" | "error" }>,
   content: ReactNode,

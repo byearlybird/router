@@ -543,7 +543,7 @@ test("catches what throws as it renders, until a retry or the next page", async 
   router.push("/crash");
   expect(html()).toContain("Error: render");
   failing.clear();
-  // Still there until the retry has loaded.
+  // Rendering again doesn't clear it.
   expect(html()).toContain("Error: render");
   retry();
   await settle();

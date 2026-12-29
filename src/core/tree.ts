@@ -38,7 +38,6 @@ export type PageNode<Path extends string = string, Search = any> = {
   render: (args: LoadArgs<any, Search>) => unknown;
 };
 
-/** What a guard can check. */
 type GuardArgs<Context> = {
   context: Context;
   /** The path being opened, with its query string and hash. A `redirect` can lead back to it. */

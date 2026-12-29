@@ -59,7 +59,6 @@ type Load = {
 type Settled =
   { kind: "loaded"; result: unknown } | { kind: "failed"; error: unknown };
 
-/** What a load depends on, and how to run it. */
 type LoadPlan = {
   key: object;
   start: (signal: AbortSignal) => unknown;
@@ -90,7 +89,6 @@ export function createView(
     $view.set(view);
   }
 
-  /** Keeps these loads, and aborts the rest. */
   function keepLoads(kept: Load[]) {
     for (const load of loads) {
       if (!kept.includes(load)) load.controller.abort();
@@ -299,7 +297,6 @@ function firstDecision(
   }
 }
 
-/** Leaves out the ones that are missing. */
 function pick(
   params: Record<string, string>,
   names: readonly string[],
