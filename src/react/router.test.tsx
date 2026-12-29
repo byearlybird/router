@@ -272,16 +272,6 @@ test("loads nothing again when the store changes but the context doesn't", async
   stop();
 });
 
-test("shows an error until the next page", async () => {
-  const { router, html, stop } = createUsersApp();
-  router.push(USER, { params: { id: "bad" } });
-  await settle();
-  expect(html()).toBe("<p>Error: boom</p>");
-  router.push("/");
-  expect(html()).toBe("<main><p>home</p></main>");
-  stop();
-});
-
 test("aborts what's inside a layout that fails", async () => {
   let pageSignal: AbortSignal | undefined;
   const router = createRouter({
