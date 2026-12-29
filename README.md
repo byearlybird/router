@@ -92,4 +92,4 @@ bun test
 bun run build
 ```
 
-`bun run build` writes the package that gets published, with its own `package.json`, to `dist/`. Publishing a GitHub release tagged `v<version>` publishes it to npm through `.github/workflows/release.yml`; a pre-release goes out under the `next` tag.
+`bun run build` writes the package that gets published, with its own `package.json`, to `dist/`. Merging a new version in `package.json` to `main` publishes it to npm through `.github/workflows/release.yml`, which then creates its tag and GitHub release. Don't push tags by hand.

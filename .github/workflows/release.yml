@@ -3,11 +3,12 @@
 name: Release
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+    paths: [package.json]
 
 permissions:
-  contents: read
+  contents: write # to create the tag and release
   # npm verifies this workflow by its OIDC token and records provenance from it.
   id-token: write
 
@@ -25,13 +26,6 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
-      - name: Check the tag matches the package's version
-        run: |
-          version=$(bun -p "require('./package.json').version")
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::package.json is at $version, but the release tag is $GITHUB_REF_NAME"
-            exit 1
-          fi
       - run: bun fmt --check
       - run: bun lint --max-warnings=0
       - run: bun check
@@ -44,7 +38,10 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Publish
         env:
-          DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           npm install -g npm@latest
-          npm publish ./dist --access public --tag "$DIST_TAG"
+          version=$(jq -r .version package.json)
+          # Skips what's already there, so a run that failed partway can be rerun.
+          npm view "@byearlybird/router@$version" version || npm publish ./dist --access public
+          gh release view "v$version" || gh release create "v$version" --target "$GITHUB_SHA" --generate-notes
