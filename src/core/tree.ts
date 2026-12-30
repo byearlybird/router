@@ -10,6 +10,25 @@ export type PathParams<Path extends string> = Simplify<
 
 export type ReadSearch<Search> = (raw: Record<string, string>) => Search;
 
+/** `Value`, without what `JSON.stringify` flattens or refuses. */
+type JsonSafe<Value> = Value extends
+  | bigint
+  | symbol
+  | ReadonlySet<unknown>
+  | ReadonlyMap<unknown, unknown>
+  | ((...args: never) => unknown)
+  ? never
+  : Value extends { toJSON: unknown }
+    ? Value
+    : Value extends object
+      ? { [Key in keyof Value]: JsonSafe<Value[Key]> }
+      : Value;
+
+/** Allows anything whose changes the JSON it's compared as shows, or fails to compile with a message. */
+export type RequireJsonSafe<Search> = [Search] extends [JsonSafe<Search>]
+  ? unknown
+  : "readSearch must return plain data, such as an array in place of a Set";
+
 /** `["id", "tab?"]` gives `{ id: string; tab?: string }`. */
 export type ListedParams<ParamName extends string> = Simplify<
   {

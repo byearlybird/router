@@ -723,6 +723,15 @@ function _typeErrors(
     readSearch: (raw) => ({ query: raw.query }),
     component: ({ search }: { search: { tab: string } }) => search.tab,
   });
+  createPage({
+    // @ts-expect-error Every Set has the same JSON, so a change to it would load nothing.
+    readSearch: (raw) => ({ tags: new Set(raw.tags?.split(",")) }),
+    component: () => null,
+  });
+  createPage({
+    readSearch: (raw) => ({ tags: raw.tags?.split(","), since: new Date(0) }),
+    component: ({ search }) => search.tags?.length,
+  });
   // @ts-expect-error The page reads no search.
   createPage({
     loader: () => 1,

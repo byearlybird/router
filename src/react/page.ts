@@ -5,6 +5,7 @@ import type {
   PageNode,
   PathWith,
   ReadSearch,
+  RequireJsonSafe,
 } from "../core/tree";
 import { createDataContext, type DataComponent, type WithData } from "./data";
 
@@ -57,9 +58,9 @@ export function createPage<
   options: PageOptions<ParamName, Search, Data> & {
     /**
      * Turns the query string into what the loader, the component and links to this page use as
-     * `search`.
+     * `search`. Return plain data: the page loads again when its JSON changes.
      */
-    readSearch: ReadSearch<Search>;
+    readSearch: ReadSearch<Search> & RequireJsonSafe<Search>;
   },
 ): PageDeclaration<ParamName, Search, Data>;
 export function createPage({
