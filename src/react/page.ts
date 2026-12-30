@@ -50,6 +50,7 @@ export function createPage<
 >(
   options: PageOptions<ParamName, {}, Data> & { readSearch?: undefined },
 ): PageDeclaration<ParamName, {}, Data>;
+/** Declares a page. Its `at` puts it in the router's tree. */
 export function createPage<
   const ParamName extends string = never,
   Search = {},

@@ -41,10 +41,16 @@ type Surroundings = {
   layouts: { node: LayoutNode; data: unknown }[];
 };
 
+/** A view that shows a page, or the error in place of one. */
+export type PageView = Extract<View, { kind: "ready" | "error" }>;
+
+export function isPageView(view: View): view is PageView {
+  return view.kind === "ready" || view.kind === "error";
+}
+
 /** Identifies what's shown. Stays the same while the next page loads, and when a refresh fails. */
 export function shownId(view: View): unknown {
-  const isInLayouts = view.kind === "ready" || view.kind === "error";
-  return isInLayouts ? view.layouts : view;
+  return isPageView(view) ? view.layouts : view;
 }
 
 /** A run of a layout's loader or a page's render, kept while its node stays up with the same key. */
@@ -157,9 +163,8 @@ export function createView(
 
     if (loads.some(({ state }) => state.kind === "loading")) {
       const view = $view.get();
-      const isSomethingUp = view.kind === "ready" || view.kind === "error";
       $view.set(
-        isSomethingUp ? { ...view, isLoading: true } : { kind: "pending" },
+        isPageView(view) ? { ...view, isLoading: true } : { kind: "pending" },
       );
     }
 
@@ -245,8 +250,8 @@ export function createView(
   async function refresh() {
     keepLoads([]);
     const view = $view.get();
-    const isPageUp = view.kind === "ready" && shownUrl === $url.get();
-    if (!isPageUp) return update();
+    const isShownPageCurrent = view.kind === "ready" && shownUrl === $url.get();
+    if (!isShownPageCurrent) return update();
 
     await update(({ error }) => {
       keepLoads([]);

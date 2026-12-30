@@ -9,7 +9,7 @@ import {
   type CoreRouter,
 } from "../core/router";
 import type { PageNode, PagesIn, TreeNode } from "../core/tree";
-import { shownId, type View } from "../core/view";
+import { shownId, type PageView, type View } from "../core/view";
 import {
   ErrorBoundary,
   ShownContext,
@@ -72,7 +72,7 @@ function Throw({ error }: { error: unknown }): ReactNode {
 }
 
 function wrapInLayouts(
-  { layouts, params }: Extract<View, { kind: "ready" | "error" }>,
+  { layouts, params }: PageView,
   content: ReactNode,
 ): ReactNode {
   let wrapped = content;

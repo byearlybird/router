@@ -3,7 +3,13 @@ import {
   getPagePath,
 } from "@nanostores/router";
 import type { PageNode, PagesIn, PathParams, TreeNode } from "./tree";
-import { createView, type Route, type Store, type View } from "./view";
+import {
+  createView,
+  isPageView,
+  type Route,
+  type Store,
+  type View,
+} from "./view";
 
 type LinkParams<Path extends string> = {
   [Name in keyof PathParams<Path>]: PathParams<Path>[Name] | number;
@@ -102,8 +108,7 @@ export function createCoreRouter<const Nodes extends readonly TreeNode[]>({
 }
 
 function shownPath(view: View): string | undefined {
-  const isPageUp = view.kind === "ready" || view.kind === "error";
-  return isPageUp ? view.path : undefined;
+  return isPageView(view) ? view.path : undefined;
 }
 
 /** Each page's route by its path, in the order they're declared. */

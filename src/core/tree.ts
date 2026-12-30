@@ -50,7 +50,6 @@ export type LoadArgs<Params, Search> = {
 export type PageNode<Path extends string = string, Search = any> = {
   kind: "page";
   path: Path;
-  /** The params it uses. */
   paramNames: readonly string[];
   readSearch: ReadSearch<Search>;
   /** Loads what the page needs, and gives what its framework shows. */
