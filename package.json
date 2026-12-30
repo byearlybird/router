@@ -2,7 +2,7 @@
   "name": "@byearlybird/router",
   "version": "0.5.0",
   "description": "A router for React where the app is a tree of pages, guards and layouts, and links are typed from its paths",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "private": true,
   "repository": {
     "type": "git",
