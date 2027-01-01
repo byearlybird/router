@@ -77,6 +77,7 @@ export function createView(
   $url: UrlRouter<Record<string, string>>,
   context: Store<unknown>,
   routes: ReadonlyMap<string, Route>,
+  base: string,
 ): {
   $view: ReadableAtom<View>;
   refresh: () => Promise<void>;
@@ -120,7 +121,7 @@ export function createView(
     try {
       decision = firstDecision(guards, {
         context: context.get(),
-        url: getPagePath($url, url, url.search) + url.hash,
+        url: getPagePath($url, url, url.search).slice(base.length) + url.hash,
         search: url.search,
       });
     } catch (error) {
@@ -203,7 +204,7 @@ export function createView(
   function follow(to: string, fromPath: string) {
     const from = $url.get();
     redirectCount += 1;
-    if (redirectCount <= MAX_REDIRECTS) $url.open(to, true);
+    if (redirectCount <= MAX_REDIRECTS) $url.open(base + to, true);
     if ($url.get() !== from) return;
     show(
       errorView(new Error(`Guards keep redirecting, last to ${to}`), fromPath),

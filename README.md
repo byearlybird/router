@@ -72,6 +72,7 @@ function UserPage() {
 - **Loading by param:** a layout's loader runs again only when a param it lists changes. Every page inside must have those params in its path.
 - **Params:** a page can use only the params it lists, and each path it's at must have them. End one in `?`, such as `"tab?"`, if a path can go without it.
 - **Where to put components:** a component that reads its own page's or layout's data goes in the same file, because the two refer to each other.
+- **Serving under a path:** pass `base`, such as `/app`, to `createRouter`. Paths, guards and redirects are written without it, and `href` adds it.
 - **Going back after signing in:** guards get the `url` being opened and its `search`, so one can redirect to `/sign-in?from=…`, and another around the sign-in page can redirect to `search.from`.
 - **The current page:** `router.$path` holds the path of the page that's up, as in the tree. To mark the current link, read it with `useSyncExternalStore(router.$path.subscribe, router.$path.get)`.
 - **Moving between params:** a page keeps its state when only its params change. To start it over, give what's inside a `key` from the param.
