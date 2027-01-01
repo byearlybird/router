@@ -654,6 +654,82 @@ test("shows a page at several paths, with the params it lists", async () => {
   ]);
 });
 
+test("serves the app under a base that its paths, guards and redirects leave out", async () => {
+  history.replaceState(null, "", "/app/users/a?tab=x");
+  const session = createStore<Session>("signed-out");
+  const router = createRouter({
+    ...fallbacks,
+    context: session,
+    base: "/app",
+    routes: [
+      createPage({ component: () => null }).at("/"),
+      createGuard(
+        ({
+          context,
+          search,
+        }: {
+          context: Session;
+          search: { from?: string };
+        }) =>
+          context === "signed-in" ? redirect(search.from ?? "/") : undefined,
+      ).wrap([createPage({ component: () => "sign in" }).at("/sign-in")]),
+      createGuard(({ context, url }: { context: Session; url: string }) =>
+        context === "signed-out"
+          ? redirect(`/sign-in?from=${encodeURIComponent(url)}`)
+          : undefined,
+      ).wrap([
+        createPage({
+          params: ["id"],
+          readSearch: (raw) => raw,
+          component: ({ params, search }) => `${params.id} ${search.tab}`,
+        }).at("/users/:id"),
+      ]),
+    ],
+  });
+  const { html, stop } = start(router);
+  await settle();
+  expect(html()).toBe("sign in");
+  expect(location.pathname + location.search).toBe(
+    "/app/sign-in?from=%2Fusers%2Fa%3Ftab%3Dx",
+  );
+
+  session.set("signed-in");
+  await settle();
+  expect(html()).toBe("a x");
+  expect(location.pathname + location.search).toBe("/app/users/a?tab=x");
+  expect(router.$path.get()).toBe("/users/:id");
+  expect(router.href("/users/:id", { params: { id: "b" } })).toBe(
+    "/app/users/b",
+  );
+
+  stop();
+});
+
+test("matches the base itself, and nothing outside it", async () => {
+  async function open(url: string) {
+    history.replaceState(null, "", url);
+    const router = createRouter({
+      ...fallbacks,
+      base: "/app",
+      routes: [createPage({ component: () => "home" }).at("/")],
+    });
+    const { html, stop } = start(router);
+    await settle();
+    const shown = html();
+    stop();
+    return shown;
+  }
+  expect(await open("/app")).toBe("home");
+  expect(await open("/app/")).toBe("home");
+  expect(await open("/")).toBe("<p>not found</p>");
+});
+
+test("refuses a base that no URL could start with", () => {
+  expect(() =>
+    createRouter({ ...fallbacks, base: "app/", routes: [] }),
+  ).toThrow("The base app/ must start with a slash and not end with one");
+});
+
 test("refuses two pages with the same path", () => {
   expect(() =>
     createRouter({

@@ -63,24 +63,38 @@ export type CoreOptions<Nodes, Context> = {
    * rendered again, so return the same object until it changes.
    */
   context?: Store<Context>;
+  /**
+   * Where the app is served when that isn't the root, such as `/app`. Only the browser's URLs and
+   * what `href` returns have it: paths, guards' `url` and redirects are written without it.
+   */
+  base?: string;
   routes: Nodes;
 };
 
 /** Everything about a router but showing it, which each framework does its own way. */
 export function createCoreRouter<const Nodes extends readonly TreeNode[]>({
   context = { get: () => undefined, subscribe: () => () => {} },
+  base = "",
   routes: nodes,
 }: CoreOptions<Nodes, unknown>): {
   router: CoreRouter<PagesIn<Nodes[number]>>;
   /** Like `refresh`, but shows an error if that fails. */
   retry: () => void;
 } {
+  const isBaseValid =
+    base === "" || (base.startsWith("/") && !base.endsWith("/"));
+  if (!isBaseValid) {
+    throw new Error(
+      `The base ${base} must start with a slash and not end with one`,
+    );
+  }
   const routes = collectRoutes(nodes);
-  const paths: Record<string, string> = Object.fromEntries(
-    [...routes.keys()].map((path) => [path, path]),
+  // Named by their paths, so a link is built from a path, and matched with the base.
+  const patterns: Record<string, string> = Object.fromEntries(
+    [...routes.keys()].map((path) => [path, base + path]),
   );
-  const $url = createUrlRouter(paths);
-  const { $view, refresh, retry } = createView($url, context, routes);
+  const $url = createUrlRouter(patterns);
+  const { $view, refresh, retry } = createView($url, context, routes, base);
 
   function href(
     path: string,
