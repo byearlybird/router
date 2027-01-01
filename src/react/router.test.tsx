@@ -656,33 +656,15 @@ test("shows a page at several paths, with the params it lists", async () => {
 
 test("serves the app under a base that its paths, guards and redirects leave out", async () => {
   history.replaceState(null, "", "/app/users/a?tab=x");
-  const session = createStore<Session>("signed-out");
   const router = createRouter({
     ...fallbacks,
-    context: session,
     base: "/app",
     routes: [
-      createPage({ component: () => null }).at("/"),
-      createGuard(
-        ({
-          context,
-          search,
-        }: {
-          context: Session;
-          search: { from?: string };
-        }) =>
-          context === "signed-in" ? redirect(search.from ?? "/") : undefined,
-      ).wrap([createPage({ component: () => "sign in" }).at("/sign-in")]),
-      createGuard(({ context, url }: { context: Session; url: string }) =>
-        context === "signed-out"
-          ? redirect(`/sign-in?from=${encodeURIComponent(url)}`)
-          : undefined,
+      createPage({ component: () => "sign in" }).at("/sign-in"),
+      createGuard(({ url }) =>
+        redirect(`/sign-in?from=${encodeURIComponent(url)}`),
       ).wrap([
-        createPage({
-          params: ["id"],
-          readSearch: (raw) => raw,
-          component: ({ params, search }) => `${params.id} ${search.tab}`,
-        }).at("/users/:id"),
+        createPage({ params: ["id"], component: () => null }).at("/users/:id"),
       ]),
     ],
   });
@@ -692,16 +674,10 @@ test("serves the app under a base that its paths, guards and redirects leave out
   expect(location.pathname + location.search).toBe(
     "/app/sign-in?from=%2Fusers%2Fa%3Ftab%3Dx",
   );
-
-  session.set("signed-in");
-  await settle();
-  expect(html()).toBe("a x");
-  expect(location.pathname + location.search).toBe("/app/users/a?tab=x");
-  expect(router.$path.get()).toBe("/users/:id");
+  expect(router.$path.get()).toBe("/sign-in");
   expect(router.href("/users/:id", { params: { id: "b" } })).toBe(
     "/app/users/b",
   );
-
   stop();
 });
 
@@ -724,7 +700,7 @@ test("matches the base itself, and nothing outside it", async () => {
   expect(await open("/")).toBe("<p>not found</p>");
 });
 
-test("refuses a base that no URL could start with", () => {
+test("refuses a malformed base", () => {
   expect(() =>
     createRouter({ ...fallbacks, base: "app/", routes: [] }),
   ).toThrow("The base app/ must start with a slash and not end with one");

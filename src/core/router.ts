@@ -89,7 +89,7 @@ export function createCoreRouter<const Nodes extends readonly TreeNode[]>({
     );
   }
   const routes = collectRoutes(nodes);
-  // Named by their paths, so a link is built from a path, and matched with the base.
+  // A route is named by its path, which links are built from, and matched with the base.
   const patterns: Record<string, string> = Object.fromEntries(
     [...routes.keys()].map((path) => [path, base + path]),
   );
