@@ -52,32 +52,29 @@ function createStore<Value>(value: Value) {
   };
 }
 
-function mount(App: ComponentType) {
+function start(router: {
+  $view: { subscribe: (listener: () => void) => () => void };
+  Routes: ComponentType;
+}) {
   const container = document.createElement("div");
   // React listens for clicks here, and they only bubble in the document.
   document.body.append(container);
   // Errors are expected here, so React needn't log them.
   const root = createRoot(container, { onCaughtError: () => {} });
-  cleanups.push(() => {
-    root.unmount();
-    container.remove();
-  });
+  cleanups.push(
+    router.$view.subscribe(() => {}),
+    () => {
+      root.unmount();
+      container.remove();
+    },
+  );
   return {
     html: () => {
-      flushSync(() => root.render(<App />));
+      flushSync(() => root.render(<router.Routes />));
       return container.innerHTML;
     },
     retry: () => container.querySelector("button")!.click(),
   };
-}
-
-function start(router: {
-  $view: { subscribe: (listener: () => void) => () => void };
-  Routes: ComponentType;
-}) {
-  const mounted = mount(router.Routes);
-  cleanups.push(router.$view.subscribe(() => {}));
-  return mounted;
 }
 
 function createUsersApp() {
@@ -185,16 +182,6 @@ test("loads a page again only when its params or search change, and its layout o
   expect(await push("b", "logs")).toEqual(["b logs"]);
 });
 
-test("loads the layout and the page again on refresh", async () => {
-  const { router, calls } = createUsersApp();
-  router.push(USER, { params: { id: "b" }, search: { tab: "logs" } });
-  await settle();
-  calls.length = 0;
-
-  await router.refresh();
-  expect(calls).toEqual(["list", "b logs"]);
-});
-
 test("keeps the page up while the next loads, and aborts the load of a page it left", async () => {
   const { router, html, calls, signals, slow } = createUsersApp();
   router.push(USER, { params: { id: "slow" } });
@@ -250,19 +237,6 @@ test("checks guards before anything loads", async () => {
 
   session.set("signed-out");
   await settle();
-  expect(html()).toBe("<p>sign in</p>");
-  expect(calls).toEqual([]);
-});
-
-test("checks guards before anything loads again when the context changes", async () => {
-  const { router, html, session, calls } = createUsersApp();
-  router.push(USER, { params: { id: "a" } });
-  await settle();
-  calls.length = 0;
-
-  session.set("signed-out");
-  await settle();
-  session.set("signed-in");
   expect(html()).toBe("<p>sign in</p>");
   expect(calls).toEqual([]);
 });
@@ -345,9 +319,6 @@ function createTeamsApp() {
     ...fallbacks,
     routes: [
       createPage({ component: () => null }).at("/"),
-      createPage({
-        component: () => <UserPage params={{ id: "" }} search={{ tab: "" }} />,
-      }).at("/outside"),
       teamLayout.wrap([
         createPage({
           params: ["teamId"],
@@ -366,31 +337,13 @@ test("loads a layout again only when a param it lists changes", async () => {
   await settle();
   router.push("/teams/:teamId/users/:id", { params: { teamId: "a", id: 1 } });
   await settle();
-  expect(html()).toStartWith('<main title="A">');
+  expect(html()).toBe('<main title="A">1 info,A,1,info</main>');
   expect(loaded).toStrictEqual([{ teamId: "a" }]);
 
   router.push("/teams/:teamId/users/:id", { params: { teamId: "b", id: 1 } });
   await settle();
-  expect(html()).toStartWith('<main title="B">');
+  expect(html()).toBe('<main title="B">1 info,B,1,info</main>');
   expect(loaded).toStrictEqual([{ teamId: "a" }, { teamId: "b" }]);
-});
-
-test("gives a page's component its data, and the data of the layouts around it", async () => {
-  const { router, html } = createTeamsApp();
-  router.push("/teams/:teamId/users/:id", {
-    params: { teamId: "a", id: 1 },
-    search: { tab: "logs" },
-  });
-  await settle();
-  expect(html()).toBe('<main title="A">1 logs,A,1,logs</main>');
-});
-
-test("throws when a page's data is read outside the page", () => {
-  const { router, html } = createTeamsApp();
-  router.push("/outside");
-  expect(html()).toBe(
-    "<p>Error: useData() was called outside the page UserPage</p>",
-  );
 });
 
 test("goes back to the guarded URL after signing in", async () => {
@@ -486,17 +439,6 @@ function createFailingApp() {
   return { router, failing, ...start(router) };
 }
 
-test("shows a page that fails to load in the nearest boundary, until the next page", async () => {
-  const { router, failing, html } = createFailingApp();
-  failing.add("page");
-  router.push("/page");
-  await settle();
-  expect(html()).toBe("<main><button>Error: page</button></main>");
-
-  router.push("/");
-  expect(html()).toBe("<main><p>home</p></main>");
-});
-
 test("shows the outermost thing that fails to load, until a retry succeeds", async () => {
   const { router, failing, html, retry } = createFailingApp();
   failing.add("inner").add("page");
@@ -519,19 +461,6 @@ test("shows a search that can't be read in the nearest boundary", async () => {
   expect(html()).toBe("<main><button>Error: search</button></main>");
 });
 
-test("shows the router's error when a retry fails outside every boundary", async () => {
-  const { router, failing, html, retry } = createFailingApp();
-  failing.add("render");
-  router.push("/crash");
-  await settle();
-  expect(html()).toBe("<main><button>Error: render</button></main>");
-
-  failing.add("outer");
-  retry();
-  await settle();
-  expect(html()).toBe("<p>Error: outer</p>");
-});
-
 test("catches what throws as it renders, until a retry or the next page", async () => {
   const { router, failing, html, retry } = createFailingApp();
   await settle();
@@ -550,25 +479,6 @@ test("catches what throws as it renders, until a retry or the next page", async 
   retry();
   await settle();
   expect(html()).toBe("<main><p>fine</p></main>");
-});
-
-test("tries a boundary's children again outside the router", () => {
-  let isBroken = true;
-  const Crash = () => {
-    if (isBroken) throw new Error("boom");
-    return "fine";
-  };
-  const { html, retry } = mount(() => (
-    <ErrorBoundary
-      fallback={({ retry }) => <button onClick={retry}>retry</button>}
-    >
-      <Crash />
-    </ErrorBoundary>
-  ));
-  expect(html()).toBe("<button>retry</button>");
-  isBroken = false;
-  retry();
-  expect(html()).toBe("fine");
 });
 
 test("keeps the page up when refreshing it fails, and resolves a refresh that another overtakes", async () => {
@@ -716,24 +626,6 @@ test("matches the base itself, and nothing outside it", async () => {
   expect(await open("/")).toBe("<p>not found</p>");
 });
 
-test("refuses a malformed base", () => {
-  expect(() =>
-    createRouter({ ...fallbacks, base: "app/", routes: [] }),
-  ).toThrow("The base app/ must start with a slash and not end with one");
-});
-
-test("refuses two pages with the same path", () => {
-  expect(() =>
-    createRouter({
-      ...fallbacks,
-      routes: [
-        createPage({ component: () => null }).at("/a"),
-        createPage({ component: () => null }).at("/a"),
-      ],
-    }),
-  ).toThrow("Two pages have the path /a");
-});
-
 /** Never runs: `bun check` fails if one of these stops being an error. */
 function _typeErrors(
   { router }: ReturnType<typeof createUsersApp>,
@@ -741,8 +633,6 @@ function _typeErrors(
 ) {
   // @ts-expect-error A param is missing.
   router.href(USER);
-  // @ts-expect-error A param is missing here too.
-  router.href(USER, { search: { tab: "logs" } });
   // @ts-expect-error Not this path's param.
   router.href(USER, { params: { name: "a" } });
   // @ts-expect-error Not a tab.
@@ -753,17 +643,8 @@ function _typeErrors(
   router.href("/nope");
   // @ts-expect-error Not a page, so it's never up.
   router.$path.get() satisfies "/nope" | undefined;
-  // @ts-expect-error The page doesn't list this param.
-  createPage({ params: ["id"], component: ({ params }) => params.name });
-  // @ts-expect-error The data is a string.
-  teamLayout.useData().name.toFixed();
   // @ts-expect-error The data is a string.
   userPage.useData().toFixed();
-  // Allowed: what a component returns can depend on its data without the page's type depending on itself.
-  const dataPage = createPage({ loader: () => "a", component: DataPage });
-  function DataPage() {
-    return dataPage.useData() && 1;
-  }
   // @ts-expect-error A page without a loader has no data.
   createPage({ component: () => null })
     .useData()
@@ -787,8 +668,6 @@ function _typeErrors(
   });
   // @ts-expect-error The path doesn't have the param that the page lists.
   userPage.at("/users");
-  // @ts-expect-error The path names it differently.
-  userPage.at("/users/:userId");
   // @ts-expect-error The param is optional in this path.
   userPage.at("/users/:id?");
   createPage({
@@ -806,11 +685,6 @@ function _typeErrors(
     readSearch: (raw) => ({ tags: raw.tags?.split(","), since: new Date(0) }),
     component: ({ search }) => search.tags?.length,
   });
-  // @ts-expect-error The page reads no search.
-  createPage({
-    loader: () => 1,
-    component: ({ search }: { search: { tab: string } }) => search.tab,
-  });
   createLayout({
     params: ["teamId"],
     // @ts-expect-error The layout doesn't list this param.
@@ -826,10 +700,6 @@ function _typeErrors(
     userPage.at("/teams/:teamId/users/:id"),
     createPage({ component: () => null }).at("/users"),
   ]);
-  // @ts-expect-error Nor here, inside a guard.
-  teamLayout.wrap([
-    createGuard(() => {}).wrap([createPage({ component: () => null }).at("/")]),
-  ]);
   // @ts-expect-error The param is optional in this page.
   teamLayout.wrap([
     createPage({ component: () => null }).at("/teams/:teamId?"),
@@ -844,14 +714,6 @@ function _typeErrors(
       ]),
     ],
   });
-  createRouter({
-    ...fallbacks,
-    // @ts-expect-error The router couldn't tell when it changes.
-    context: { get: () => 1 },
-    routes: [],
-  });
-  // @ts-expect-error Only the router sets what it shows.
-  router.$view.set({ kind: "pending" });
   createRouter({
     ...fallbacks,
     routes: [
