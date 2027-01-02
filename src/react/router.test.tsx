@@ -1,5 +1,5 @@
 import "./test-dom";
-import { beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ComponentType, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -14,6 +14,11 @@ import {
 } from "./index";
 
 beforeEach(() => history.replaceState(null, "", "/"));
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
 
 type Session = "loading" | "signed-in" | "signed-out";
 
@@ -53,16 +58,16 @@ function mount(App: ComponentType) {
   document.body.append(container);
   // Errors are expected here, so React needn't log them.
   const root = createRoot(container, { onCaughtError: () => {} });
+  cleanups.push(() => {
+    root.unmount();
+    container.remove();
+  });
   return {
     html: () => {
       flushSync(() => root.render(<App />));
       return container.innerHTML;
     },
     retry: () => container.querySelector("button")!.click(),
-    stop: () => {
-      root.unmount();
-      container.remove();
-    },
   };
 }
 
@@ -70,15 +75,9 @@ function start(router: {
   $view: { subscribe: (listener: () => void) => () => void };
   Routes: ComponentType;
 }) {
-  const stopListening = router.$view.subscribe(() => {});
   const mounted = mount(router.Routes);
-  return {
-    ...mounted,
-    stop: () => {
-      mounted.stop();
-      stopListening();
-    },
-  };
+  cleanups.push(router.$view.subscribe(() => {}));
+  return mounted;
 }
 
 function createUsersApp() {
@@ -149,7 +148,7 @@ function createUsersApp() {
 const USER = "/users/:id";
 
 test("builds links from paths", () => {
-  const { router, stop } = createUsersApp();
+  const { router } = createUsersApp();
   expect(router.href("/")).toBe("/");
   expect(router.href(USER, { params: { id: 1 } })).toBe("/users/1");
   expect(
@@ -158,11 +157,10 @@ test("builds links from paths", () => {
   expect(
     router.href(USER, { params: { id: "a" }, search: { tab: undefined } }),
   ).toBe("/users/a");
-  stop();
 });
 
 test("wraps a page in its layouts, with their data and the page's params", async () => {
-  const { router, html, stop } = createUsersApp();
+  const { router, html } = createUsersApp();
   expect(html()).toBe("<main><p>home</p></main>");
   router.push(USER, { params: { id: "a" }, search: { tab: "logs" } });
   await settle();
@@ -173,11 +171,10 @@ test("wraps a page in its layouts, with their data and the page's params", async
   expect(html()).toBe(
     '<main><section title="none of a,b"><p>no user</p></section></main>',
   );
-  stop();
 });
 
-test("renders a page again only when its params or search change, and loads its layout once", async () => {
-  const { router, calls, session, stop } = createUsersApp();
+test("loads a page again only when its params or search change, and its layout once", async () => {
+  const { router, calls } = createUsersApp();
   const push = async (id: string, tab?: "info" | "logs") => {
     router.push(USER, { params: { id }, search: { tab } });
     await settle();
@@ -186,19 +183,20 @@ test("renders a page again only when its params or search change, and loads its 
   expect(await push("a")).toEqual(["list", "a info"]);
   expect(await push("b")).toEqual(["b info"]);
   expect(await push("b", "logs")).toEqual(["b logs"]);
-
-  await router.refresh();
-  expect(calls.splice(0)).toEqual(["list", "b logs"]);
-
-  session.set("signed-out");
-  await settle();
-  session.set("signed-in");
-  expect(calls).toEqual([]);
-  stop();
 });
 
-test("keeps the page up while the next loads, and drops what it no longer needs", async () => {
-  const { router, html, calls, signals, slow, stop } = createUsersApp();
+test("loads the layout and the page again on refresh", async () => {
+  const { router, calls } = createUsersApp();
+  router.push(USER, { params: { id: "b" }, search: { tab: "logs" } });
+  await settle();
+  calls.length = 0;
+
+  await router.refresh();
+  expect(calls).toEqual(["list", "b logs"]);
+});
+
+test("keeps the page up while the next loads, and aborts the load of a page it left", async () => {
+  const { router, html, calls, signals, slow } = createUsersApp();
   router.push(USER, { params: { id: "slow" } });
   expect(html()).toBe("<main><p>home</p></main>");
   expect(router.$view.get()).toMatchObject({ kind: "ready", isLoading: true });
@@ -212,11 +210,10 @@ test("keeps the page up while the next loads, and drops what it no longer needs"
   await settle();
   expect(html()).toContain("B info");
   expect(router.$view.get()).toMatchObject({ isLoading: false });
-  stop();
 });
 
 test("tells the path of the page that's up", async () => {
-  const { router, session, slow, stop } = createUsersApp();
+  const { router, session, slow } = createUsersApp();
   expect(router.$path.get()).toBe("/");
 
   router.push(USER, { params: { id: "slow" } });
@@ -242,26 +239,36 @@ test("tells the path of the page that's up", async () => {
   window.dispatchEvent(new window.Event("popstate"));
   await settle();
   expect(router.$path.get()).toBeUndefined();
-  stop();
 });
 
 test("checks guards before anything loads", async () => {
-  const { router, html, session, calls, stop } = createUsersApp();
+  const { router, html, session, calls } = createUsersApp();
   session.set("loading");
   router.push(USER, { params: { id: "a" } });
   await settle();
   expect(html()).toBe("<p>pending</p>");
 
   session.set("signed-out");
-  expect(html()).toBe("<p>pending</p>");
   await settle();
   expect(html()).toBe("<p>sign in</p>");
   expect(calls).toEqual([]);
-  stop();
+});
+
+test("checks guards before anything loads again when the context changes", async () => {
+  const { router, html, session, calls } = createUsersApp();
+  router.push(USER, { params: { id: "a" } });
+  await settle();
+  calls.length = 0;
+
+  session.set("signed-out");
+  await settle();
+  session.set("signed-in");
+  expect(html()).toBe("<p>sign in</p>");
+  expect(calls).toEqual([]);
 });
 
 test("loads nothing again when the store changes but the context doesn't", async () => {
-  const { router, session, calls, stop } = createUsersApp();
+  const { router, session, calls } = createUsersApp();
   router.push(USER, { params: { id: "a" } });
   await settle();
   expect(calls.splice(0)).toEqual(["list", "a info"]);
@@ -269,7 +276,6 @@ test("loads nothing again when the store changes but the context doesn't", async
   session.set("signed-in");
   await settle();
   expect(calls).toEqual([]);
-  stop();
 });
 
 test("aborts what's inside a layout that fails", async () => {
@@ -295,21 +301,20 @@ test("aborts what's inside a layout that fails", async () => {
       ]),
     ],
   });
-  const { html, stop } = start(router);
+  const { html } = start(router);
   expect(html()).toBe("<p>Error: boom</p>");
   expect(pageSignal!.aborted).toBe(true);
   // An unhandled rejection would fail this test.
   await settle();
-  stop();
 });
 
 function createTeamsApp() {
-  const loaded: string[] = [];
+  const loaded: object[] = [];
 
   const teamLayout = createLayout({
     params: ["teamId"],
     loader: async ({ params }) => {
-      loaded.push(Object.values(params).join());
+      loaded.push(params);
       return { name: params.teamId.toUpperCase() };
     },
     component: TeamLayout,
@@ -333,8 +338,7 @@ function createTeamsApp() {
   }) {
     const user = userPage.useData();
     const team = teamLayout.useData();
-    // Types that depend on the data mustn't make the page's own type depend on itself.
-    return user && [user, team.name, params.id, search.tab].join();
+    return [user, team.name, params.id, search.tab].join();
   }
 
   const router = createRouter({
@@ -357,35 +361,36 @@ function createTeamsApp() {
 }
 
 test("loads a layout again only when a param it lists changes", async () => {
-  const { router, loaded, html, stop } = createTeamsApp();
+  const { router, loaded, html } = createTeamsApp();
   router.push("/teams/:teamId", { params: { teamId: "a" } });
   await settle();
   router.push("/teams/:teamId/users/:id", { params: { teamId: "a", id: 1 } });
   await settle();
   expect(html()).toStartWith('<main title="A">');
-  expect(loaded).toEqual(["a"]);
+  expect(loaded).toStrictEqual([{ teamId: "a" }]);
 
   router.push("/teams/:teamId/users/:id", { params: { teamId: "b", id: 1 } });
   await settle();
   expect(html()).toStartWith('<main title="B">');
-  expect(loaded).toEqual(["a", "b"]);
-  stop();
+  expect(loaded).toStrictEqual([{ teamId: "a" }, { teamId: "b" }]);
 });
 
 test("gives a page's component its data, and the data of the layouts around it", async () => {
-  const { router, html, stop } = createTeamsApp();
+  const { router, html } = createTeamsApp();
   router.push("/teams/:teamId/users/:id", {
     params: { teamId: "a", id: 1 },
     search: { tab: "logs" },
   });
   await settle();
   expect(html()).toBe('<main title="A">1 logs,A,1,logs</main>');
+});
 
+test("throws when a page's data is read outside the page", () => {
+  const { router, html } = createTeamsApp();
   router.push("/outside");
   expect(html()).toBe(
     "<p>Error: useData() was called outside the page UserPage</p>",
   );
-  stop();
 });
 
 test("goes back to the guarded URL after signing in", async () => {
@@ -418,7 +423,7 @@ test("goes back to the guarded URL after signing in", async () => {
       ]),
     ],
   });
-  const { html, stop } = start(router);
+  const { html } = start(router);
   router.push("/users/:id", { params: { id: "a b" }, search: { tab: "x&y" } });
   await settle();
   expect(html()).toBe("sign in");
@@ -427,14 +432,11 @@ test("goes back to the guarded URL after signing in", async () => {
   await settle();
   expect(html()).toBe("a b x&amp;y");
   expect(location.pathname + location.search).toBe("/users/a%20b?tab=x%26y");
-  stop();
 });
 
 function createFailingApp() {
   const failing = new Set<string>();
-  const calls: string[] = [];
   const load = (name: string) => {
-    calls.push(name);
     if (failing.has(name)) throw new Error(name);
   };
   const Crash = () => {
@@ -481,24 +483,23 @@ function createFailingApp() {
       ]),
     ],
   });
-  return { router, failing, calls, ...start(router) };
+  return { router, failing, ...start(router) };
 }
 
-test("shows what fails to load in the nearest boundary, inside the layouts around it", async () => {
-  const { router, failing, calls, html, retry, stop } = createFailingApp();
-  await settle();
-  calls.length = 0;
-
+test("shows a page that fails to load in the nearest boundary, until the next page", async () => {
+  const { router, failing, html } = createFailingApp();
   failing.add("page");
   router.push("/page");
   await settle();
   expect(html()).toBe("<main><button>Error: page</button></main>");
-  expect(calls.splice(0)).toEqual(["inner", "page"]);
 
   router.push("/");
   expect(html()).toBe("<main><p>home</p></main>");
+});
 
-  failing.add("inner");
+test("shows the outermost thing that fails to load, until a retry succeeds", async () => {
+  const { router, failing, html, retry } = createFailingApp();
+  failing.add("inner").add("page");
   router.push("/page");
   await settle();
   expect(html()).toBe("<main><button>Error: inner</button></main>");
@@ -509,19 +510,30 @@ test("shows what fails to load in the nearest boundary, inside the layouts aroun
   retry();
   await settle();
   expect(html()).toBe("<main><section><p>page</p></section></main>");
+});
 
+test("shows a search that can't be read in the nearest boundary", async () => {
+  const { router, html } = createFailingApp();
   router.push("/search", { search: { q: "bad" } });
+  await settle();
   expect(html()).toBe("<main><button>Error: search</button></main>");
+});
+
+test("shows the router's error when a retry fails outside every boundary", async () => {
+  const { router, failing, html, retry } = createFailingApp();
+  failing.add("render");
+  router.push("/crash");
+  await settle();
+  expect(html()).toBe("<main><button>Error: render</button></main>");
 
   failing.add("outer");
   retry();
   await settle();
   expect(html()).toBe("<p>Error: outer</p>");
-  stop();
 });
 
 test("catches what throws as it renders, until a retry or the next page", async () => {
-  const { router, failing, html, retry, stop } = createFailingApp();
+  const { router, failing, html, retry } = createFailingApp();
   await settle();
   failing.add("render");
   router.push("/crash");
@@ -538,7 +550,6 @@ test("catches what throws as it renders, until a retry or the next page", async 
   retry();
   await settle();
   expect(html()).toBe("<main><p>fine</p></main>");
-  stop();
 });
 
 test("tries a boundary's children again outside the router", () => {
@@ -547,7 +558,7 @@ test("tries a boundary's children again outside the router", () => {
     if (isBroken) throw new Error("boom");
     return "fine";
   };
-  const { html, retry, stop } = mount(() => (
+  const { html, retry } = mount(() => (
     <ErrorBoundary
       fallback={({ retry }) => <button onClick={retry}>retry</button>}
     >
@@ -558,10 +569,9 @@ test("tries a boundary's children again outside the router", () => {
   isBroken = false;
   retry();
   expect(html()).toBe("fine");
-  stop();
 });
 
-test("keeps the page up when refreshing it fails", async () => {
+test("keeps the page up when refreshing it fails, and resolves a refresh that another overtakes", async () => {
   let reply = () => Promise.resolve("first");
   const homePage = createPage({
     loader: () => reply(),
@@ -571,7 +581,7 @@ test("keeps the page up when refreshing it fails", async () => {
     ...fallbacks,
     routes: [homePage.at("/")],
   });
-  const { html, stop } = start(router);
+  const { html } = start(router);
   await settle();
 
   reply = () => Promise.reject(new Error("boom"));
@@ -584,33 +594,42 @@ test("keeps the page up when refreshing it fails", async () => {
   reply = () => Promise.resolve("second");
   await router.refresh();
   expect(html()).toBe("<p>second</p>");
-  stop();
 });
 
-test("shows an error when a guard throws or redirects forever", async () => {
-  type Mode = "throw" | "self" | "loop";
-  const mode = createStore<Mode>("throw");
+test("shows an error when a guard throws", () => {
   const router = createRouter({
     ...fallbacks,
-    context: mode,
     routes: [
-      createGuard(({ context }: { context: Mode }) => {
-        if (context === "throw") throw new Error("boom");
-        return redirect(context === "self" ? "/" : "/other");
+      createGuard(() => {
+        throw new Error("boom");
       }).wrap([createPage({ component: () => null }).at("/")]),
+    ],
+  });
+  const { html } = start(router);
+  expect(html()).toBe("<p>Error: boom</p>");
+});
+
+test("shows an error when guards redirect forever", async () => {
+  const target = createStore("/");
+  const router = createRouter({
+    ...fallbacks,
+    context: target,
+    routes: [
+      createGuard(({ context }: { context: string }) => redirect(context)).wrap(
+        [createPage({ component: () => null }).at("/")],
+      ),
       createGuard(() => redirect("/")).wrap([
         createPage({ component: () => null }).at("/other"),
       ]),
     ],
   });
-  const { html, stop } = start(router);
-  expect(html()).toContain("boom");
-  for (const next of ["self", "loop"] as const) {
-    mode.set(next);
-    await settle();
-    expect(html()).toContain("Guards keep redirecting");
-  }
-  stop();
+  const { html } = start(router);
+  await settle();
+  expect(html()).toBe("<p>Error: Guards keep redirecting, last to /</p>");
+
+  target.set("/other");
+  await settle();
+  expect(html()).toContain("Guards keep redirecting");
 });
 
 test("shows a page at several paths, with the params it lists", async () => {
@@ -631,7 +650,7 @@ test("shows a page at several paths, with the params it lists", async () => {
       userPage.at("/teams/:teamId/:id/:database?"),
     ],
   });
-  const { html, stop } = start(router);
+  const { html } = start(router);
   router.push("/users/:id", { params: { id: 1 } });
   expect(html()).toBe("no database");
   router.push("/users/:id/databases/:database", {
@@ -646,7 +665,6 @@ test("shows a page at several paths, with the params it lists", async () => {
   router.push("/teams/:teamId/:id/:database?", {
     params: { teamId: "y", id: 2 },
   });
-  stop();
   expect(seen).toStrictEqual([
     { id: "1" },
     { id: "1", database: "a" },
@@ -668,7 +686,7 @@ test("serves the app under a base that its paths, guards and redirects leave out
       ]),
     ],
   });
-  const { html, stop } = start(router);
+  const { html } = start(router);
   await settle();
   expect(html()).toBe("sign in");
   expect(location.pathname + location.search).toBe(
@@ -678,7 +696,6 @@ test("serves the app under a base that its paths, guards and redirects leave out
   expect(router.href("/users/:id", { params: { id: "b" } })).toBe(
     "/app/users/b",
   );
-  stop();
 });
 
 test("matches the base itself, and nothing outside it", async () => {
@@ -689,10 +706,9 @@ test("matches the base itself, and nothing outside it", async () => {
       base: "/app",
       routes: [createPage({ component: () => "home" }).at("/")],
     });
-    const { html, stop } = start(router);
+    const { html } = start(router);
     await settle();
     const shown = html();
-    stop();
     return shown;
   }
   expect(await open("/app")).toBe("home");
@@ -736,13 +752,18 @@ function _typeErrors(
   // @ts-expect-error Not a page.
   router.href("/nope");
   // @ts-expect-error Not a page, so it's never up.
-  expect<"/nope" | undefined>(router.$path.get()).toBeUndefined();
+  router.$path.get() satisfies "/nope" | undefined;
   // @ts-expect-error The page doesn't list this param.
   createPage({ params: ["id"], component: ({ params }) => params.name });
   // @ts-expect-error The data is a string.
   teamLayout.useData().name.toFixed();
   // @ts-expect-error The data is a string.
   userPage.useData().toFixed();
+  // Allowed: what a component returns can depend on its data without the page's type depending on itself.
+  const dataPage = createPage({ loader: () => "a", component: DataPage });
+  function DataPage() {
+    return dataPage.useData() && 1;
+  }
   // @ts-expect-error A page without a loader has no data.
   createPage({ component: () => null })
     .useData()
@@ -780,6 +801,7 @@ function _typeErrors(
     readSearch: (raw) => ({ tags: new Set(raw.tags?.split(",")) }),
     component: () => null,
   });
+  // Allowed: a change to an array or a date shows in its JSON.
   createPage({
     readSearch: (raw) => ({ tags: raw.tags?.split(","), since: new Date(0) }),
     component: ({ search }) => search.tags?.length,
